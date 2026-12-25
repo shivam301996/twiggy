@@ -1,5 +1,11 @@
 # Twiggy & Genie — AI Food Ordering via MCP
 
+> **Live Deployment (Render · Singapore + Neon PostgreSQL):**
+> - **Genie Web App:** https://twiggy-frontend-qfif.onrender.com
+> - **Twiggy API:** https://twiggy-backend-uo8g.onrender.com ([/docs](https://twiggy-backend-uo8g.onrender.com/docs))
+> - **Twiggy MCP Server (Streamable HTTP):** `https://twiggy-backend-uo8g.onrender.com/mcp`
+> - **GitHub Repo:** https://github.com/shivam301996/twiggy
+
 Safe, multi-city food ordering platform built for the **Twiggy Genie** build challenge:
 1. **Twiggy Commerce API** (FastAPI + SQLAlchemy 2.0 + PostgreSQL/Neon/Supabase)
 2. **Twiggy Remote MCP Server** (Streamable HTTP at `/mcp` using the official `mcp` Python SDK)
