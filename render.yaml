@@ -1,0 +1,41 @@
+services:
+  - type: web
+    name: twiggy-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: SECRET_KEY
+        generateValue: true
+      - key: TOKEN_TTL_HOURS
+        value: "24"
+      - key: CONFIRMATION_TTL_SECONDS
+        value: "300"
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: SIMULATOR_TICK_SECONDS
+        value: "10"
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: BACKEND_PUBLIC_URL
+        sync: false
+      - key: MCP_SERVER_URL
+        sync: false
+
+  - type: web
+    name: twiggy-frontend
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    plan: free
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
