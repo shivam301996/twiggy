@@ -92,7 +92,7 @@ def _distance_meta(dist_km: float) -> dict[str, Any]:
         "distance_threshold_km": threshold,
         "distance_warning": (
             f"This restaurant is {dist_km} km away (over {threshold:g} km). "
-            "Ask the user whether to reconsider their choice or deliver it anyway."
+            "Ask the user whether to reconsider their choice or order it anyway."
             if is_far
             else None
         ),
@@ -605,7 +605,7 @@ def preview_order_for_user(db: Session, user: User) -> dict[str, Any]:
         warnings.append(
             f"FAR RESTAURANT ({rest_info.get('distance_km')} km): {restaurant.name} is more than "
             f"{settings.far_distance_threshold_km:g} km away. Please confirm if you want to reconsider "
-            "your choice or deliver it anyway."
+            "your choice or order it anyway."
         )
     if cart_view["budget_exceeded"]:
         warnings.append(

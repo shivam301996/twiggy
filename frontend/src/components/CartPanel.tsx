@@ -11,6 +11,7 @@ export function CartPanel({
   activeOrder,
   recentOrders = [],
   onUpdateQty,
+  updatingDishId = null,
   onClear,
   onCreateGroup,
   onCancelOrder,
@@ -26,6 +27,7 @@ export function CartPanel({
   activeOrder: OrderData | null;
   recentOrders?: OrderData[];
   onUpdateQty: (dishId: string, qty: number) => void;
+  updatingDishId?: string | null;
   onClear: () => void;
   onCreateGroup: (restaurantId: string) => void;
   onCancelOrder: (orderId: string) => void;
@@ -105,19 +107,23 @@ export function CartPanel({
                       </span>
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0" role="group" aria-label={`Quantity for ${item.name}`}>
                     <button
                       type="button"
+                      aria-label={`Remove one ${item.name}`}
+                      disabled={updatingDishId === item.dish_id}
                       onClick={() => onUpdateQty(item.dish_id, item.quantity - 1)}
-                      className="w-6 h-6 rounded-lg border border-zinc-200 flex items-center justify-center hover:bg-zinc-50"
+                      className="w-6 h-6 rounded-lg border border-zinc-200 flex items-center justify-center hover:bg-zinc-50 disabled:opacity-50"
                     >
                       <Minus className="w-3 h-3" />
                     </button>
-                    <span className="text-xs font-semibold w-4 text-center">{item.quantity}</span>
+                    <span className="text-xs font-semibold min-w-[1.25rem] text-center tabular-nums">{item.quantity}</span>
                     <button
                       type="button"
+                      aria-label={`Add one ${item.name}`}
+                      disabled={updatingDishId === item.dish_id}
                       onClick={() => onUpdateQty(item.dish_id, item.quantity + 1)}
-                      className="w-6 h-6 rounded-lg border border-zinc-200 flex items-center justify-center hover:bg-zinc-50"
+                      className="w-6 h-6 rounded-lg border border-zinc-200 flex items-center justify-center hover:bg-zinc-50 disabled:opacity-50"
                     >
                       <Plus className="w-3 h-3" />
                     </button>
@@ -189,7 +195,7 @@ export function CartPanel({
                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-700" />
                   <span>
                     <strong>Above 10 km ({cart.restaurant.distance_km} km):</strong> Reconsider your choice or
-                    deliver it anyway.
+                    order it anyway.
                   </span>
                 </div>
                 <button
@@ -249,7 +255,7 @@ export function CartPanel({
               {preparingPayment
                 ? "Preparing payment..."
                 : showDistancePrompt
-                ? `Deliver anyway · Payment (₹${cart.total})`
+                ? `Order it anyway · Payment (₹${cart.total})`
                 : `Proceed to Payment · ₹${cart.total}`}
             </button>
           </div>

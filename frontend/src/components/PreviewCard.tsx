@@ -32,7 +32,7 @@ export function PreviewCard({
       preview.restaurant?.is_far ||
       (preview.restaurant && preview.restaurant.distance_km > 10)
   );
-  // Only ask "reconsider or deliver anyway" here if the user did NOT already confirm distance earlier.
+  // Only ask "reconsider or order it anyway" here if the user did NOT already confirm distance earlier.
   const askDistanceHere = isFar && !initialDistanceAck;
   const blockedByAck = (needsAck && !highValueAck) || (askDistanceHere && !distanceAck);
   const visibleWarnings = (preview.warnings || []).filter((w) =>
@@ -151,7 +151,7 @@ export function PreviewCard({
               />
               <span>
                 <strong>{preview.restaurant.name}</strong> is{" "}
-                <strong>{preview.restaurant.distance_km} km away (&gt; 10 km)</strong> — deliver it anyway.
+                <strong>{preview.restaurant.distance_km} km away (&gt; 10 km)</strong> — order it anyway.
               </span>
             </label>
           )}
@@ -178,7 +178,7 @@ export function PreviewCard({
               {placing
                 ? "Confirming & Paying..."
                 : askDistanceHere
-                ? `Deliver anyway & Pay · ₹${preview.total}`
+                ? `Order it anyway & Pay · ₹${preview.total}`
                 : `Confirm & Pay · ₹${preview.total}`}
             </button>
             {askDistanceHere && preview.restaurant && onReconsider && (

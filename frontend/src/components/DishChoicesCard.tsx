@@ -99,7 +99,7 @@ export function DishChoicesCard({
                   <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-700" />
                   <span>
                     <strong>Far restaurant ({c.distance_km} km):</strong> This is above 10 km from you.
-                    Would you like to reconsider your choice or deliver it anyway?
+                    Would you like to reconsider your choice or order it anyway?
                   </span>
                 </div>
               )}
@@ -121,7 +121,7 @@ export function DishChoicesCard({
                     className="text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 transition disabled:opacity-50"
                   >
                     <ShoppingCart className="w-3.5 h-3.5" />
-                    {isAdding ? "Adding..." : isAdded ? "Add 1 more anyway" : "Deliver it anyway"}
+                    {isAdding ? "Adding..." : isAdded ? "Add 1 more anyway" : "Order it anyway"}
                   </button>
                 </div>
               ) : (

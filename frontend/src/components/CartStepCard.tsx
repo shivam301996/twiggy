@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CreditCard, MapPin, ShoppingBag } from "lucide-react";
+import { AlertTriangle, CreditCard, MapPin, Minus, Plus, ShoppingBag } from "lucide-react";
 import type { CartData } from "@/lib/types";
 
 export function CartStepCard({
@@ -11,6 +11,8 @@ export function CartStepCard({
   onReconsider,
   onDeliverAnywayAndPay,
   onAddMore,
+  onUpdateQty,
+  updatingDishId = null,
   disabled,
 }: {
   cart: CartData;
@@ -20,9 +22,17 @@ export function CartStepCard({
   onReconsider: (restaurantName: string, distanceKm: number) => void;
   onDeliverAnywayAndPay?: (restaurantId: string) => void;
   onAddMore: () => void;
+  onUpdateQty?: (dishId: string, qty: number) => void;
+  updatingDishId?: string | null;
   disabled?: boolean;
 }) {
-  if (!cart.items.length || !cart.restaurant) return null;
+  if (!cart.items.length || !cart.restaurant) {
+    return (
+      <div className="mt-2.5 bg-zinc-50 border border-zinc-200 rounded-2xl px-3.5 py-2.5 text-xs text-zinc-500">
+        Your cart is empty.
+      </div>
+    );
+  }
 
   const isFar = Boolean(cart.restaurant.is_far || cart.restaurant.distance_km > 10);
   const showDistancePrompt = isFar && !distanceAcknowledged;
@@ -59,15 +69,50 @@ export function CartStepCard({
             {cart.restaurant.distance_km} km{isFar ? (distanceAcknowledged ? " · confirmed" : " (>10 km)") : ""}
           </span>
         </div>
-        <div className="space-y-0.5 text-[11px] text-zinc-600">
-          {cart.items.map((item) => (
-            <div key={item.dish_id} className="flex justify-between">
-              <span>
-                {item.quantity}× {item.name}
-              </span>
-              <span className="font-medium text-zinc-800">₹{item.line_total}</span>
-            </div>
-          ))}
+        <div className="divide-y divide-zinc-100 border border-zinc-100 rounded-xl overflow-hidden text-[11px] text-zinc-700">
+          {cart.items.map((item) => {
+            const isUpdating = updatingDishId === item.dish_id;
+            return (
+              <div key={item.dish_id} className="px-2.5 py-2 flex items-center justify-between gap-2 bg-white">
+                <div className="min-w-0">
+                  <p className="font-medium text-zinc-900 truncate">{item.name}</p>
+                  <p className="text-[10px] text-zinc-500">₹{item.unit_price} each</p>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  {onUpdateQty ? (
+                    <div className="flex items-center gap-1.5" role="group" aria-label={`Quantity for ${item.name}`}>
+                      <button
+                        type="button"
+                        aria-label={`Remove one ${item.name}`}
+                        disabled={disabled || loadingPreview || isUpdating}
+                        onClick={() => onUpdateQty(item.dish_id, item.quantity - 1)}
+                        className="w-6 h-6 rounded-lg border border-zinc-200 flex items-center justify-center hover:bg-zinc-50 disabled:opacity-50"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="text-xs font-semibold min-w-[1.25rem] text-center tabular-nums">
+                        {item.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Add one ${item.name}`}
+                        disabled={disabled || loadingPreview || isUpdating}
+                        onClick={() => onUpdateQty(item.dish_id, item.quantity + 1)}
+                        className="w-6 h-6 rounded-lg border border-zinc-200 flex items-center justify-center hover:bg-zinc-50 disabled:opacity-50"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-zinc-500">{item.quantity}×</span>
+                  )}
+                  <span className="font-semibold text-zinc-900 min-w-[3rem] text-right">
+                    ₹{item.line_total}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
         </div>
         <div className="flex justify-between pt-1.5 mt-1 border-t border-zinc-100 font-bold text-zinc-900 text-xs">
           <span>Estimated Total (incl. GST &amp; delivery)</span>
@@ -80,7 +125,7 @@ export function CartStepCard({
           <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-700" />
           <span>
             <strong>Above 10 km ({cart.restaurant.distance_km} km):</strong> Reconsider your choice for a closer
-            restaurant, or deliver it anyway and proceed to payment.
+            restaurant, or order it anyway and proceed to payment.
           </span>
         </div>
       )}
@@ -104,7 +149,7 @@ export function CartStepCard({
           {loadingPreview
             ? "Preparing payment..."
             : showDistancePrompt
-            ? `Deliver it anyway · Proceed to Payment (₹${cart.total})`
+            ? `Order it anyway · Proceed to Payment (₹${cart.total})`
             : `Proceed to Payment · ₹${cart.total}`}
         </button>
         {showDistancePrompt && (

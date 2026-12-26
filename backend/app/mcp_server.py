@@ -90,7 +90,7 @@ mcp_server = MCPServer(
         "3) If preview_order returns requires_high_value_ack=true (total > ₹2,000), ask the user "
         "to explicitly confirm the exact amount before calling place_order with high_value_confirmed=true. "
         "4) If any restaurant has is_far=true (distance_km > 10), highlight the distance and ask the user "
-        "to reconsider their choice or deliver it anyway."
+        "to reconsider their choice or order it anyway."
     ),
 )
 

@@ -73,6 +73,7 @@ export default function HomePage() {
   const [sending, setSending] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
   const [addingDishId, setAddingDishId] = useState<string | null>(null);
+  const [updatingDishId, setUpdatingDishId] = useState<string | null>(null);
   const [addedDishIds, setAddedDishIds] = useState<Record<string, boolean>>({});
   const [preparingPayment, setPreparingPayment] = useState(false);
   const [farAcknowledgedRestIds, setFarAcknowledgedRestIds] = useState<Record<string, boolean>>({});
@@ -356,7 +357,7 @@ export default function HomePage() {
           id: `u_add_${Date.now()}`,
           role: "user",
           content: isFar
-            ? `Deliver it anyway — add ${choice.dish_name} from ${choice.restaurant_name}`
+            ? `Order it anyway — add ${choice.dish_name} from ${choice.restaurant_name}`
             : `Add ${choice.dish_name} to cart`,
         },
         {
@@ -482,17 +483,54 @@ export default function HomePage() {
   }
 
   async function handleUpdateQty(dishId: string, qty: number) {
+    setUpdatingDishId(dishId);
     try {
       const updated = await updateCartQty(dishId, qty);
       setCart(updated);
+      if (qty <= 0) {
+        setAddedDishIds((prev) => {
+          const next = { ...prev };
+          delete next[dishId];
+          return next;
+        });
+      }
+      setMessages((prev) => {
+        let lastIdx = -1;
+        for (let i = prev.length - 1; i >= 0; i--) {
+          if (prev[i].cartStep && !prev[i].preview && !prev[i].order) {
+            lastIdx = i;
+            break;
+          }
+        }
+        if (lastIdx < 0) return prev;
+        const copy = [...prev];
+        copy[lastIdx] = { ...copy[lastIdx], cartStep: updated };
+        return copy;
+      });
     } catch (err) {
       alert(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setUpdatingDishId(null);
     }
   }
 
   async function handleClearCart() {
-    setCart(await clearCart());
+    const cleared = await clearCart();
+    setCart(cleared);
     setAddedDishIds({});
+    setMessages((prev) => {
+      let lastIdx = -1;
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i].cartStep && !prev[i].preview && !prev[i].order) {
+          lastIdx = i;
+          break;
+        }
+      }
+      if (lastIdx < 0) return prev;
+      const copy = [...prev];
+      copy[lastIdx] = { ...copy[lastIdx], cartStep: cleared };
+      return copy;
+    });
   }
 
   async function handleCancelOrder(orderId: string) {
@@ -910,6 +948,8 @@ export default function HomePage() {
                         onDeliverAnywayAndPay={handleDeliverAnywayAndPay}
                         onReconsider={handleReconsiderChoice}
                         onAddMore={() => setInput("Add one more item or change quantity")}
+                        onUpdateQty={handleUpdateQty}
+                        updatingDishId={updatingDishId}
                         disabled={sending}
                       />
                     )}
@@ -992,6 +1032,7 @@ export default function HomePage() {
               activeOrder={activeOrder}
               recentOrders={pastOrders}
               onUpdateQty={handleUpdateQty}
+              updatingDishId={updatingDishId}
               onClear={handleClearCart}
               onCreateGroup={handleCreateGroup}
               onCancelOrder={handleCancelOrder}
