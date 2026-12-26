@@ -79,6 +79,7 @@ export default function HomePage() {
   const [editingBudget, setEditingBudget] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState<string>("");
   const [confirmedPreviews, setConfirmedPreviews] = useState<Record<string, boolean>>({});
+  const [handledUnavailableIds, setHandledUnavailableIds] = useState<Record<string, boolean>>({});
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [groupLink, setGroupLink] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -422,6 +423,31 @@ export default function HomePage() {
     sendMessage(
       `${restaurantName} is ${distanceKm} km away (over 10 km). Please show me closer options within 10 km instead.`
     );
+  }
+
+  function handleOrderAgain(messageId: string) {
+    const promptMsg = "Please enter your choice again — what would you like to order?";
+    setHandledUnavailableIds((prev) => ({ ...prev, [messageId]: true }));
+    setMessages((prev) => [
+      ...prev,
+      { id: `u_again_${Date.now()}`, role: "user", content: "Order Again" },
+      { id: `a_again_${Date.now()}`, role: "assistant", content: promptMsg },
+    ]);
+    voice.speak(promptMsg);
+    setInput("");
+    setTimeout(() => chatInputRef.current?.focus(), 0);
+  }
+
+  function handleTryAgainLater(messageId: string) {
+    const byeMsg = "Thank you for your time, visit again!";
+    setHandledUnavailableIds((prev) => ({ ...prev, [messageId]: true }));
+    setMessages((prev) => [
+      ...prev,
+      { id: `u_later_${Date.now()}`, role: "user", content: "Try Again Later" },
+      { id: `a_later_${Date.now()}`, role: "assistant", content: byeMsg },
+    ]);
+    voice.speak(byeMsg);
+    setInput("");
   }
 
   async function handleConfirmPreview(preview: PreviewData, highValueAck: boolean) {
@@ -846,23 +872,19 @@ export default function HomePage() {
                         <div className="flex items-center gap-2 flex-wrap">
                           <button
                             type="button"
-                            disabled={sending}
-                            onClick={() =>
-                              sendMessage("Show me popular available options right now")
-                            }
+                            disabled={sending || Boolean(handledUnavailableIds[m.id])}
+                            onClick={() => handleOrderAgain(m.id)}
                             className="bg-twiggy-500 hover:bg-twiggy-600 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition disabled:opacity-50"
                           >
                             Order Again
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setInput("");
-                              chatInputRef.current?.focus();
-                            }}
-                            className="bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 text-xs font-semibold px-3.5 py-2 rounded-xl transition"
+                            disabled={sending || Boolean(handledUnavailableIds[m.id])}
+                            onClick={() => handleTryAgainLater(m.id)}
+                            className="bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 text-xs font-semibold px-3.5 py-2 rounded-xl transition disabled:opacity-50"
                           >
-                            Try another dish
+                            Try Again Later
                           </button>
                         </div>
                       </div>
