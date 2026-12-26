@@ -16,7 +16,12 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { getMySupportEmails, sendSupportEmail } from "@/lib/api";
+import {
+  getGuestSupportEmails,
+  getMySupportEmails,
+  sendGuestSupportEmail,
+  sendSupportEmail,
+} from "@/lib/api";
 import type { OrderData, SupportEmailItem, UserProfile } from "@/lib/types";
 
 type HelpTab = "home" | "call" | "email";
@@ -39,12 +44,15 @@ function formatDuration(sec: number): string {
 export function HelpModal({
   profile,
   recentOrders,
+  defaultEmail = "",
   onClose,
 }: {
   profile: UserProfile | null;
   recentOrders: OrderData[];
+  defaultEmail?: string;
   onClose: () => void;
 }) {
+  const isLoggedIn = Boolean(profile);
   const [tab, setTab] = useState<HelpTab>("home");
 
   // Dummy call state
@@ -59,6 +67,7 @@ export function HelpModal({
 
   // Email mailbox state
   const [mailView, setMailView] = useState<"compose" | "sent">("compose");
+  const [fromEmail, setFromEmail] = useState<string>(defaultEmail);
   const [selectedOrderId, setSelectedOrderId] = useState<string>(recentOrders[0]?.order_id || "");
   const [mailSubject, setMailSubject] = useState("");
   const [mailBody, setMailBody] = useState("");
@@ -77,11 +86,12 @@ export function HelpModal({
 
   useEffect(() => {
     if (tab === "email") {
-      getMySupportEmails()
+      const load = isLoggedIn ? getMySupportEmails : getGuestSupportEmails;
+      load()
         .then((res) => setSentEmails(res.items || []))
         .catch(() => {});
     }
-  }, [tab]);
+  }, [tab, isLoggedIn]);
 
   // Connecting -> Connected dummy call transition
   useEffect(() => {
@@ -127,6 +137,11 @@ export function HelpModal({
   async function handleSendEmail(e: React.FormEvent) {
     e.preventDefault();
     setMailError("");
+    const guestEmail = fromEmail.trim();
+    if (!isLoggedIn && (!guestEmail || !guestEmail.includes("@") || !guestEmail.split("@")[1]?.includes("."))) {
+      setMailError("Please enter a valid email address so our helpdesk can reply.");
+      return;
+    }
     if (mailSubject.trim().length < 2) {
       setMailError("Please enter a subject for your email.");
       return;
@@ -137,11 +152,18 @@ export function HelpModal({
     }
     setSendingMail(true);
     try {
-      const saved = await sendSupportEmail({
-        subject: mailSubject.trim(),
-        body: mailBody.trim(),
-        order_id: selectedOrderId || null,
-      });
+      const saved = isLoggedIn
+        ? await sendSupportEmail({
+            subject: mailSubject.trim(),
+            body: mailBody.trim(),
+            order_id: selectedOrderId || null,
+          })
+        : await sendGuestSupportEmail({
+            from_email: guestEmail,
+            subject: mailSubject.trim(),
+            body: mailBody.trim(),
+            order_id: selectedOrderId.trim() || null,
+          });
       setSentConfirm(saved);
       setSentEmails((prev) => [saved, ...prev]);
       setMailSubject("");
@@ -472,28 +494,63 @@ export function HelpModal({
                       </span>
                     </div>
                     <div className="flex items-center gap-2 px-3.5 py-2">
-                      <span className="w-16 font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">From:</span>
-                      <span className="text-zinc-800 dark:text-zinc-200 font-mono text-[11px] truncate">
-                        {profile?.email || "you@twiggy.example"}
-                      </span>
+                      {isLoggedIn ? (
+                        <>
+                          <span className="w-16 font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">From:</span>
+                          <span className="text-zinc-800 dark:text-zinc-200 font-mono text-[11px] truncate">
+                            {profile?.email}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <label htmlFor="mail-from-input" className="w-16 font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">
+                            From:
+                          </label>
+                          <input
+                            id="mail-from-input"
+                            type="email"
+                            required
+                            maxLength={255}
+                            value={fromEmail}
+                            onChange={(e) => setFromEmail(e.target.value)}
+                            placeholder="you@example.com"
+                            className="flex-1 bg-transparent text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 font-mono text-[11px] focus:outline-none"
+                          />
+                        </>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 px-3.5 py-2">
-                      <label htmlFor="mail-order-select" className="w-16 font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">
+                      <label
+                        htmlFor={isLoggedIn ? "mail-order-select" : "mail-order-input"}
+                        className="w-16 font-semibold text-zinc-500 dark:text-zinc-400 shrink-0"
+                      >
                         Order:
                       </label>
-                      <select
-                        id="mail-order-select"
-                        value={selectedOrderId}
-                        onChange={(e) => setSelectedOrderId(e.target.value)}
-                        className="flex-1 bg-transparent text-zinc-900 dark:text-zinc-100 text-xs focus:outline-none"
-                      >
-                        <option value="" className="dark:bg-zinc-800">None / General inquiry</option>
-                        {recentOrders.map((o) => (
-                          <option key={o.order_id} value={o.order_id} className="dark:bg-zinc-800">
-                            {o.order_id} — {o.restaurant_name} (₹{o.total}, {o.status})
-                          </option>
-                        ))}
-                      </select>
+                      {isLoggedIn ? (
+                        <select
+                          id="mail-order-select"
+                          value={selectedOrderId}
+                          onChange={(e) => setSelectedOrderId(e.target.value)}
+                          className="flex-1 bg-transparent text-zinc-900 dark:text-zinc-100 text-xs focus:outline-none"
+                        >
+                          <option value="" className="dark:bg-zinc-800">None / General inquiry</option>
+                          {recentOrders.map((o) => (
+                            <option key={o.order_id} value={o.order_id} className="dark:bg-zinc-800">
+                              {o.order_id} — {o.restaurant_name} (₹{o.total}, {o.status})
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id="mail-order-input"
+                          type="text"
+                          maxLength={64}
+                          value={selectedOrderId}
+                          onChange={(e) => setSelectedOrderId(e.target.value)}
+                          placeholder="Optional (e.g. ord_...)"
+                          className="flex-1 bg-transparent text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 text-xs focus:outline-none"
+                        />
+                      )}
                     </div>
                     <div className="flex items-center gap-2 px-3.5 py-2">
                       <label htmlFor="mail-subject-input" className="w-16 font-semibold text-zinc-500 dark:text-zinc-400 shrink-0">
@@ -547,7 +604,12 @@ export function HelpModal({
                   <div className="flex justify-end">
                     <button
                       type="submit"
-                      disabled={sendingMail || !mailSubject.trim() || !mailBody.trim()}
+                      disabled={
+                        sendingMail ||
+                        (!isLoggedIn && !fromEmail.trim()) ||
+                        !mailSubject.trim() ||
+                        !mailBody.trim()
+                      }
                       className="bg-twiggy-500 hover:bg-twiggy-600 text-white text-xs font-semibold px-5 py-2.5 rounded-xl inline-flex items-center gap-1.5 transition disabled:opacity-50"
                     >
                       <Send className="w-3.5 h-3.5" />

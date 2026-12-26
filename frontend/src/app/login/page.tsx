@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Copy, KeyRound } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Copy, HelpCircle, KeyRound } from "lucide-react";
+import { HelpModal } from "@/components/HelpModal";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { API_BASE, forgotPassword, resetPassword, setStoredToken } from "@/lib/api";
 
@@ -32,6 +33,7 @@ export default function LoginPage() {
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
 
   function switchMode(next: AuthMode) {
     setMode(next);
@@ -132,8 +134,18 @@ export default function LoginPage() {
   const isForgot = mode === "forgot_request" || mode === "forgot_reset";
 
   return (
-    <div className="relative min-h-screen flex items-center justify-center p-4 sm:p-6 bg-gradient-to-br from-twiggy-50 via-[#FAF9F6] to-amber-50/40 dark:from-[#0F1115] dark:via-[#14171D] dark:to-[#1C1613]">
-      <div className="fixed top-4 right-4 z-20">
+    <div className="relative min-h-screen flex items-center justify-center p-4 pt-16 sm:p-6 bg-gradient-to-br from-twiggy-50 via-[#FAF9F6] to-amber-50/40 dark:from-[#0F1115] dark:via-[#14171D] dark:to-[#1C1613]">
+      <div className="fixed top-4 right-4 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setShowHelp(true)}
+          aria-label="Open Help & Support"
+          title="Help & Support"
+          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-xs font-medium transition"
+        >
+          <HelpCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <span className="hidden sm:inline">Help</span>
+        </button>
         <ThemeToggle />
       </div>
       <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
@@ -397,6 +409,15 @@ export default function LoginPage() {
           )}
         </div>
       </div>
+
+      {showHelp && (
+        <HelpModal
+          profile={null}
+          recentOrders={[]}
+          defaultEmail={email.trim()}
+          onClose={() => setShowHelp(false)}
+        />
+      )}
     </div>
   );
 }

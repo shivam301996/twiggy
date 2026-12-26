@@ -157,6 +157,56 @@ export const sendSupportEmail = (payload: {
 export const getMySupportEmails = () =>
   apiFetch<{ items: SupportEmailItem[] }>("/api/support/emails", { cache: "no-store" });
 
+const GUEST_SUPPORT_KEY = "twiggy_guest_support_session";
+
+function readGuestSupportSession(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const existing = localStorage.getItem(GUEST_SUPPORT_KEY);
+    return existing && existing.length >= 16 ? existing : null;
+  } catch {
+    return null;
+  }
+}
+
+function getOrCreateGuestSupportSession(): string {
+  const existing = readGuestSupportSession();
+  if (existing) return existing;
+  if (typeof window === "undefined") return "";
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  const created = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  try {
+    localStorage.setItem(GUEST_SUPPORT_KEY, created);
+  } catch {
+    // ignore storage failures
+  }
+  return created;
+}
+
+export const sendGuestSupportEmail = (payload: {
+  from_email: string;
+  subject: string;
+  body: string;
+  order_id?: string | null;
+}) => {
+  const sessionToken = getOrCreateGuestSupportSession();
+  return apiFetch<SupportEmailItem>("/api/support/public/email", {
+    method: "POST",
+    headers: sessionToken ? { "X-Support-Session": sessionToken } : undefined,
+    body: JSON.stringify(payload),
+  });
+};
+
+export const getGuestSupportEmails = () => {
+  const sessionToken = readGuestSupportSession();
+  if (!sessionToken) return Promise.resolve({ items: [] as SupportEmailItem[] });
+  return apiFetch<{ items: SupportEmailItem[] }>("/api/support/public/emails", {
+    cache: "no-store",
+    headers: { "X-Support-Session": sessionToken },
+  });
+};
+
 export const askSupportAssistant = (payload: {
   message: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;

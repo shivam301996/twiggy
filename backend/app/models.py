@@ -342,3 +342,20 @@ class SupportEmail(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="SENT")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class GuestSupportEmail(Base):
+    __tablename__ = "guest_support_emails"
+    __table_args__ = (
+        Index("ix_guest_support_emails_session_created", "session_token_hash", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("tkt_"))
+    session_token_hash: Mapped[str | None] = mapped_column(String(64), index=True, nullable=True)
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False, default="helpdesk@twiggy.example")
+    from_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="SENT")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

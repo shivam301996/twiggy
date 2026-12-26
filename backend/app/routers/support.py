@@ -6,18 +6,18 @@ import json
 import re
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth import get_current_user
+from app.auth import get_current_user, hash_token
 from app.commerce import CANCELLABLE_STATUSES, format_eta, list_orders_for_user
 from app.config import settings
 from app.db import get_db
-from app.models import Feedback, Order, SupportEmail, User
+from app.models import Feedback, GuestSupportEmail, Order, SupportEmail, User
 
 router = APIRouter(prefix="/api", tags=["support"])
 
@@ -77,6 +77,26 @@ class SupportEmailRequest(BaseModel):
         return cleaned
 
 
+class GuestSupportEmailRequest(SupportEmailRequest):
+    from_email: str = Field(min_length=5, max_length=255)
+
+    @field_validator("from_email")
+    @classmethod
+    def _clean_from_email(cls, v: str) -> str:
+        email = v.strip().lower()
+        if "@" not in email or "." not in email.split("@")[-1]:
+            raise ValueError("Please enter a valid email address.")
+        return email
+
+    @field_validator("order_id")
+    @classmethod
+    def _clean_order_id(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
+
+
 class SupportAssistantMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=2000)
@@ -99,7 +119,7 @@ def _serialize_feedback(row: Feedback) -> dict[str, Any]:
     }
 
 
-def _serialize_support_email(row: SupportEmail) -> dict[str, Any]:
+def _serialize_support_email(row: SupportEmail | GuestSupportEmail) -> dict[str, Any]:
     return {
         "id": row.id,
         "to_email": row.to_email,
@@ -110,6 +130,13 @@ def _serialize_support_email(row: SupportEmail) -> dict[str, Any]:
         "status": row.status,
         "created_at": _as_iso(row.created_at),
     }
+
+
+def _hash_guest_session(raw_session: str | None) -> str | None:
+    cleaned = (raw_session or "").strip()
+    if len(cleaned) < 16:
+        return None
+    return hash_token(cleaned)
 
 
 @router.post("/feedback", status_code=status.HTTP_201_CREATED)
@@ -200,6 +227,49 @@ def list_my_support_emails(
             select(SupportEmail)
             .where(SupportEmail.user_id == user.id)
             .order_by(SupportEmail.created_at.desc())
+            .limit(50)
+        )
+        .scalars()
+        .all()
+    )
+    return {"items": [_serialize_support_email(r) for r in rows]}
+
+
+@router.post("/support/public/email", status_code=status.HTTP_201_CREATED)
+def send_guest_support_email(
+    payload: GuestSupportEmailRequest,
+    x_support_session: str | None = Header(default=None, alias="X-Support-Session", max_length=128),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    # Never look up payload.order_id in orders so unauthenticated callers cannot probe order IDs.
+    row = GuestSupportEmail(
+        session_token_hash=_hash_guest_session(x_support_session),
+        to_email=HELPDESK_EMAIL,
+        from_email=payload.from_email,
+        order_id=payload.order_id,
+        subject=payload.subject,
+        body=payload.body,
+        status="SENT",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _serialize_support_email(row)
+
+
+@router.get("/support/public/emails")
+def list_guest_support_emails(
+    x_support_session: str | None = Header(default=None, alias="X-Support-Session", max_length=128),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    session_hash = _hash_guest_session(x_support_session)
+    if session_hash is None:
+        return {"items": []}
+    rows = (
+        db.execute(
+            select(GuestSupportEmail)
+            .where(GuestSupportEmail.session_token_hash == session_hash)
+            .order_by(GuestSupportEmail.created_at.desc())
             .limit(50)
         )
         .scalars()

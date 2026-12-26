@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 
 from app.config import settings
-from app.models import Dish, Feedback, Order, Restaurant, SemanticEmbedding, SupportEmail
+from app.models import Dish, Feedback, GuestSupportEmail, Order, Restaurant, SemanticEmbedding, SupportEmail
 from app.simulator import advance_order_once
 
 
@@ -238,3 +238,46 @@ def test_support_ai_assistant_handles_recent_orders_deterministically(client, se
     cant_cancel = client.post("/api/support/assistant", json={"message": "Can I cancel my recent order?"}, headers=headers_a).json()
     assert "no longer be cancelled" in cant_cancel["reply"].lower()
     assert cant_cancel["cancellable_order_id"] is None
+
+
+def test_guest_support_email_persists_with_session_isolation(client, seeded_db):
+    session_a = "guest-session-token-aaaa-123456"
+    session_b = "guest-session-token-bbbb-654321"
+
+    # Invalid email rejected
+    bad = client.post(
+        "/api/support/public/email",
+        json={"from_email": "not-an-email", "subject": "Help", "body": "Cannot log in."},
+        headers={"X-Support-Session": session_a},
+    )
+    assert bad.status_code == 422
+
+    # Valid guest email saved to DB
+    created = client.post(
+        "/api/support/public/email",
+        json={
+            "from_email": "Visitor@Example.com",
+            "subject": "Cannot sign in",
+            "body": "My login reset code is not arriving.",
+            "order_id": "ord_reference_1",
+        },
+        headers={"X-Support-Session": session_a},
+    )
+    assert created.status_code == 201
+    em = created.json()
+    assert em["id"].startswith("tkt_")
+    assert em["from_email"] == "visitor@example.com"
+    assert em["to_email"] == "helpdesk@twiggy.example"
+    assert em["order_id"] == "ord_reference_1"
+    assert em["status"] == "SENT"
+    assert seeded_db.get(GuestSupportEmail, em["id"]) is not None
+
+    # Session isolation: session A sees its email; session B and missing/short headers see none
+    items_a = client.get("/api/support/public/emails", headers={"X-Support-Session": session_a}).json()["items"]
+    items_b = client.get("/api/support/public/emails", headers={"X-Support-Session": session_b}).json()["items"]
+    items_none = client.get("/api/support/public/emails").json()["items"]
+    items_short = client.get("/api/support/public/emails", headers={"X-Support-Session": "short"}).json()["items"]
+    assert [x["id"] for x in items_a] == [em["id"]]
+    assert items_b == []
+    assert items_none == []
+    assert items_short == []
