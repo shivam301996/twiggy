@@ -271,7 +271,7 @@ export function HealthFactsPanel({
 
         <div className="flex items-center justify-between gap-2 pt-3 border-t border-zinc-100 dark:border-zinc-800/80">
           <span className="text-[10px] text-zinc-400 dark:text-zinc-500">
-            Wellness info · not medical advice
+            Wellness Info · Not Medical Advice
           </span>
           {onAskGenie && (
             <button

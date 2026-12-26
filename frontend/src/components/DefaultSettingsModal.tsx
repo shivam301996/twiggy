@@ -22,6 +22,7 @@ export function DefaultSettingsModal({
   onComplete: (updated: UserProfile) => void;
 }) {
   const [city, setCity] = useState<string>(profile.city || "Bengaluru");
+  const [address, setAddress] = useState<string>("");
   const [diet, setDiet] = useState<DietType>(profile.diet || "veg");
   const [allergens, setAllergens] = useState<string[]>(profile.allergens || []);
   const [budget, setBudget] = useState<number>(profile.default_budget || 500);
@@ -42,10 +43,16 @@ export function DefaultSettingsModal({
       setError("Default budget must be between ₹50 and ₹50,000.");
       return;
     }
+    const trimmedAddress = address.trim();
+    if (trimmedAddress.length === 1) {
+      setError("Delivery address must be at least 2 characters, or leave it blank.");
+      return;
+    }
     setSaving(true);
     try {
       const updated = await updateProfile({
         city,
+        ...(trimmedAddress ? { address: trimmedAddress } : {}),
         diet,
         allergens,
         default_budget: clampedBudget,
@@ -74,14 +81,14 @@ export function DefaultSettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="default-settings-title"
     >
       <form
         onSubmit={handleSave}
-        className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-3xl shadow-2xl p-6 sm:p-7 space-y-5"
+        className="w-full max-w-md my-auto bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-3xl shadow-2xl p-6 sm:p-7 space-y-4"
       >
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-1.5 bg-twiggy-50 dark:bg-twiggy-700/20 text-twiggy-600 dark:text-twiggy-500 px-2.5 py-1 rounded-full text-[11px] font-semibold">
@@ -92,7 +99,7 @@ export function DefaultSettingsModal({
             Set your default preferences
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Tell Genie which allergens to hard-block and your usual meal budget. You can change these anytime in Profile.
+            Tell Genie your diet, delivery address, allergens to hard-block, and usual meal budget. You can change these anytime in Profile.
           </p>
         </div>
 
@@ -111,6 +118,25 @@ export function DefaultSettingsModal({
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="default-address-input" className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+            Delivery address <span className="font-normal text-zinc-400">(optional)</span>
+          </label>
+          <input
+            id="default-address-input"
+            type="text"
+            maxLength={255}
+            placeholder={
+              city === profile.city && profile.address
+                ? `Leave blank to use ${profile.address}`
+                : `Leave blank for ${city} default address`
+            }
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+          />
         </div>
 
         <div className="space-y-2">

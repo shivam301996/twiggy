@@ -158,6 +158,7 @@ export interface ChatTurn {
   role: "user" | "assistant";
   content: string;
   choices?: DishChoice[] | null;
+  inlineCart?: boolean;
   cartStep?: CartData | null;
   step?: "choose_dish" | "cart_ready" | "payment_preview" | "order_placed" | "unavailable" | "invalid_prompt" | null;
   unavailableMessage?: string | null;

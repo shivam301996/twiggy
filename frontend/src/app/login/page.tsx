@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Copy, KeyRound } from "lucide-react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { API_BASE, forgotPassword, resetPassword, setStoredToken } from "@/lib/api";
-import type { DietType } from "@/lib/types";
 
 const FOOD_HIGHLIGHTS = [
   { src: "/images/biryani.jpg", alt: "Hyderabadi Biryani", label: "Hyderabadi Biryani" },
@@ -22,8 +21,6 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
-  const [address, setAddress] = useState("");
-  const [diet, setDiet] = useState<DietType>("veg");
 
   // Forgot / reset password state
   const [resetCode, setResetCode] = useState("");
@@ -58,7 +55,7 @@ export default function LoginPage() {
       const path = mode === "signup" ? "/api/auth/signup" : "/api/auth/login";
       const payload =
         mode === "signup"
-          ? { email, password, name: name || "Twiggy User", address: address || undefined, diet }
+          ? { email, password, name: name || "Twiggy User" }
           : { email, password };
       const resp = await fetch(`${API_BASE}${path}`, {
         method: "POST",
@@ -259,29 +256,6 @@ export default function LoginPage() {
                     </div>
                   )}
                 </div>
-
-                {mode === "signup" && (
-                  <div className="space-y-3 pt-1">
-                    <select
-                      value={diet}
-                      onChange={(e) => setDiet(e.target.value as DietType)}
-                      className="w-full px-3.5 py-2.5 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100"
-                    >
-                      <option value="general">General (All — Veg, Non-Veg, Jain, Egg)</option>
-                      <option value="veg">Vegetarian</option>
-                      <option value="jain">Jain</option>
-                      <option value="eggetarian">Eggetarian</option>
-                      <option value="nonveg">Non-Veg</option>
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="Delivery address (optional)"
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                      className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400"
-                    />
-                  </div>
-                )}
 
                 {error && <p className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">{error}</p>}
 

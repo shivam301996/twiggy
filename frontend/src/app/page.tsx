@@ -81,6 +81,7 @@ interface PendingMultiRestaurant {
   isFar: boolean;
   distanceKm: number;
   deliverAnyway: boolean;
+  stayInPanel?: boolean;
 }
 
 const WELLNESS_QUICK_PROMPTS = [
@@ -253,6 +254,20 @@ export default function HomePage() {
       const userTurn: ChatTurn = { id: `u_${Date.now()}`, role: "user", content: text };
       const assistantId = `a_${Date.now()}`;
       const historyPayload = messages.map((m) => ({ role: m.role, content: m.content }));
+      let recentChoicesPayload: Array<{ dish_id: string; restaurant_id: string }> = [];
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const m = messages[i];
+        if (m.role !== "assistant") continue;
+        if (m.choices?.length) {
+          recentChoicesPayload = m.choices.map((c) => ({
+            dish_id: c.dish_id,
+            restaurant_id: c.restaurant_id,
+          }));
+          break;
+        }
+        if (m.step === "cart_ready") continue;
+        break;
+      }
       let turnCart: CartData | null = null;
       let turnHasPreview = false;
       let turnHasOrder = false;
@@ -266,6 +281,7 @@ export default function HomePage() {
             message: text,
             history: historyPayload,
             allow_multi_restaurant: multiRestaurantConfirmed,
+            recent_choices: recentChoicesPayload,
           },
           {
             onEvent: (eventName, data) => {
@@ -338,11 +354,13 @@ export default function HomePage() {
                   });
                 }
               } else if (eventName === "choices") {
-                const d = data as { choices: DishChoice[] };
+                const d = data as { choices: DishChoice[]; inline_cart?: boolean };
                 if (d.choices?.length) {
                   setMessages((prev) =>
                     prev.map((m) =>
-                      m.id === assistantId ? { ...m, choices: d.choices, step: "choose_dish" } : m
+                      m.id === assistantId
+                        ? { ...m, choices: d.choices, inlineCart: Boolean(d.inline_cart), step: "choose_dish" }
+                        : m
                     )
                   );
                 }
@@ -436,6 +454,7 @@ export default function HomePage() {
       distanceKm,
       deliverAnyway,
       allowMulti,
+      stayInPanel = false,
     }: {
       dishId: string;
       dishName: string;
@@ -445,6 +464,7 @@ export default function HomePage() {
       distanceKm: number;
       deliverAnyway: boolean;
       allowMulti: boolean;
+      stayInPanel?: boolean;
     }) => {
       setAddingDishId(dishId);
       try {
@@ -453,6 +473,9 @@ export default function HomePage() {
         setAddedDishIds((prev) => ({ ...prev, [dishId]: true }));
         if (deliverAnyway) {
           setFarAcknowledgedRestIds((prev) => ({ ...prev, [restaurantId]: true }));
+        }
+        if (stayInPanel) {
+          return;
         }
         const multiTag = updated.is_multi_restaurant
           ? ` (combined order from ${updated.restaurants?.map((r) => r.name).join(" + ")})`
@@ -489,6 +512,7 @@ export default function HomePage() {
             isFar,
             distanceKm,
             deliverAnyway,
+            stayInPanel,
           });
           return;
         }
@@ -513,7 +537,12 @@ export default function HomePage() {
     [cart?.restaurant?.name]
   );
 
-  async function handleAddChoiceToCart(choice: DishChoice, deliverAnyway = false) {
+  async function handleAddChoiceToCart(
+    choice: DishChoice,
+    deliverAnyway = false,
+    opts?: { stayInPanel?: boolean }
+  ) {
+    const stayInPanel = Boolean(opts?.stayInPanel);
     const isFar = Boolean(choice.is_far || choice.distance_km > 10);
     const existingRestIds = new Set<string>();
     if (cart?.items?.length) {
@@ -543,6 +572,7 @@ export default function HomePage() {
         isFar,
         distanceKm: choice.distance_km,
         deliverAnyway,
+        stayInPanel,
       });
       return;
     }
@@ -556,6 +586,7 @@ export default function HomePage() {
       distanceKm: choice.distance_km,
       deliverAnyway,
       allowMulti: isDifferentRestaurant && multiRestaurantConfirmed,
+      stayInPanel,
     });
   }
 
@@ -1205,9 +1236,14 @@ export default function HomePage() {
                     {m.choices && m.choices.length > 0 && (
                       <DishChoicesCard
                         choices={m.choices}
+                        cart={cart}
+                        inlineCart={Boolean(m.inlineCart)}
                         addingDishId={addingDishId}
+                        updatingDishId={updatingDishId}
                         addedDishIds={addedDishIds}
                         onAddToCart={handleAddChoiceToCart}
+                        onUpdateQty={handleUpdateQty}
+                        onProceedToPayment={handleProceedToPayment}
                         onReconsider={handleReconsiderChoice}
                         disabled={sending || preparingPayment}
                       />

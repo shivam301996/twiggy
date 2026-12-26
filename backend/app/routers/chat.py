@@ -22,10 +22,16 @@ class ChatMessage(BaseModel):
     content: str
 
 
+class RecentDishRef(BaseModel):
+    dish_id: str = Field(min_length=1, max_length=64)
+    restaurant_id: str = Field(min_length=1, max_length=64)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     history: list[ChatMessage] = Field(default_factory=list)
     allow_multi_restaurant: bool = False
+    recent_choices: list[RecentDishRef] = Field(default_factory=list, max_length=12)
 
 
 @router.post("/chat/stream")
@@ -72,6 +78,7 @@ async def chat_stream(
                 past_orders=past_orders,
                 mcp_url=mcp_url,
                 allow_multi_restaurant=payload.allow_multi_restaurant,
+                recent_choices=[r.model_dump() for r in payload.recent_choices],
             ):
                 if await request.is_disconnected():
                     break

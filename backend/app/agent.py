@@ -31,6 +31,7 @@ from app.commerce import (
     format_eta,
 )
 from app.config import settings
+from app.embeddings import BASE_DISH_PROFILES
 from app.mcp_server import parse_tool_result
 
 
@@ -159,6 +160,7 @@ RULES:
 1. **Step-by-step (never skip ahead):**
    - Discovery: call `search_restaurants`/`get_menu` only. Never auto-add, preview, or place on this turn. Show 2–4 real safe options in the exact order returned by `search_restaurants` (highest-rated restaurant first, then remaining in descending order of distance) with dish, restaurant, ₹price, ETA, distance km, and ask which to **add to cart**.
    - Add to cart: only when the user picks a dish (or "order it anyway"). Never call `preview_order` on the same turn. Confirm cart & invite them to **proceed to payment**. If `add_to_cart` returns `DIFFERENT_RESTAURANT_IN_CART`, do NOT pass `replace_cart=true` — inform the user it is from a different restaurant and let them confirm via the popup whether to order from both restaurants or keep their first order only.
+   - Generic order intent (e.g., `"ok order it"`, `"order it"`, `"order now"`, `"haan order kar do"` without naming a specific dish or saying `"order it anyway"`): never auto-add to cart, preview, or place an order. Call `search_restaurants`/`get_menu` for the relevant safe options and respond directly with the **Choose your dish** panel where items can be added or removed.
    - Preview: only when asked to pay/checkout/preview. Never call `place_order` on the same turn. Show full bill, ETA, address, and ask confirmation.
    - Place order: only after explicit confirmation ("yes", "confirm", "pay", "haan").
    - Allergen + cuisine query: always call `search_restaurants` first to check real safe options. Truly vague food request ("something nice") or empty-cart "make it two": ask ONE short question.
@@ -648,6 +650,93 @@ _UNAVAILABLE_ERROR_CODES = frozenset({
 _ORDER_AGAIN_RE = re.compile(r"^\s*order\s+again[\s!.,]*$", re.IGNORECASE)
 _TRY_AGAIN_LATER_RE = re.compile(r"^\s*try\s+again\s+later[\s!.,]*$", re.IGNORECASE)
 
+_GENERIC_ORDER_VERBS = frozenset({"order", "buy", "grab"})
+_GENERIC_ORDER_ALLOWED_WORDS = frozenset({
+    "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "alright", "fine",
+    "haan", "han", "hanji", "theek", "hai", "chalo", "pls", "please",
+    "go", "ahead", "and", "just", "great", "nice", "cool", "good", "sounds",
+    "i", "want", "would", "like", "to", "i'll", "ill", "let's", "lets", "can", "you",
+    "order", "buy", "grab",
+    "it", "this", "that", "these", "those", "them", "one", "some", "food",
+    "now", "right", "kar", "karo", "kr", "do",
+})
+
+
+def _is_generic_order_prompt(user_message: str) -> bool:
+    """Match short generic order-intent prompts like 'ok order it' (excluding 'order it anyway', 'order again', or named dishes)."""
+    cleaned = re.sub(r"[^\w\s']", " ", (user_message or "").lower())
+    tokens = [t for t in cleaned.split() if t]
+    if not tokens or len(tokens) > 10:
+        return False
+    if not any(t in _GENERIC_ORDER_VERBS for t in tokens):
+        return False
+    return all(t in _GENERIC_ORDER_ALLOWED_WORDS for t in tokens)
+
+
+_CANONICAL_DISH_CANDIDATES: list[tuple[str, str]] = sorted(
+    [
+        *((name, name) for name in BASE_DISH_PROFILES),
+        ("veg thali", "veg thali (coastal)"),
+    ],
+    key=lambda pair: len(pair[0]),
+    reverse=True,
+)
+
+
+def _extract_mentioned_base_dishes(text: str) -> list[str]:
+    """Extract canonical base dish names mentioned in assistant prose, in order of appearance."""
+    low = (text or "").lower()
+    if not low:
+        return []
+    hits: list[tuple[int, str]] = []
+    occupied: list[tuple[int, int]] = []
+    for pattern_name, canonical_name in _CANONICAL_DISH_CANDIDATES:
+        m = re.search(rf"\b{re.escape(pattern_name)}\b", low)
+        if not m:
+            continue
+        start, end = m.span()
+        if any(s <= start < e or s < end <= e for s, e in occupied):
+            continue
+        occupied.append((start, end))
+        hits.append((start, canonical_name))
+    hits.sort(key=lambda pair: pair[0])
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for _, name in hits:
+        if name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    return ordered
+
+
+def _extract_specific_choices_from_menu(parsed: dict[str, Any], wanted_ids: set[str]) -> list[dict[str, Any]]:
+    r = parsed.get("restaurant") or {}
+    out: list[dict[str, Any]] = []
+    for d in parsed.get("dishes") or []:
+        if not d.get("safe_for_user", True):
+            continue
+        if d.get("id") not in wanted_ids:
+            continue
+        out.append(
+            {
+                "dish_id": d["id"],
+                "dish_name": d["name"],
+                "price": d["price"],
+                "veg_type": d.get("veg_type", "veg"),
+                "jain_friendly": bool(d.get("jain_friendly")),
+                "spice_level": int(d.get("spice_level") or 0),
+                "eta_mins": d.get("estimated_eta_mins"),
+                "rating": d.get("rating", r.get("rating")),
+                "restaurant_id": r.get("id", ""),
+                "restaurant_name": r.get("name", ""),
+                "cuisine": r.get("cuisine", ""),
+                "distance_km": r.get("distance_km", 0),
+                "is_far": bool(r.get("is_far")),
+                "distance_warning": r.get("distance_warning"),
+            }
+        )
+    return out
+
 _HEALTH_WELLNESS_RE = re.compile(
     r"\b(stomach|tummy|belly|gut|microbiome|digest\w*|indigestion|bloat\w*|gas|gassy|"
     r"acidity|acid\s+reflux|reflux|heartburn|gastritis|nause\w*|vomit\w*|dizz\w*|"
@@ -714,13 +803,15 @@ async def run_genie_turn(
     model_name: str | None = None,
     max_steps: int = 6,
     allow_multi_restaurant: bool = False,
+    recent_choices: list[dict[str, str]] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run one multi-step LangGraph turn over Streamable HTTP MCP, yielding structured trace events."""
     t0 = time.perf_counter()
     target_mcp_url = mcp_url or settings.mcp_server_url
     selected_model = model_name or settings.groq_model
+    is_generic_order = _is_generic_order_prompt(user_message)
 
-    if not settings.groq_api_key:
+    if not settings.groq_api_key and not is_generic_order:
         yield {
             "event": "error",
             "data": {"message": "GROQ_API_KEY is not configured on the backend."},
@@ -779,8 +870,13 @@ async def run_genie_turn(
     mutated_cart_this_turn = False
     unavailable_choice = False
     unavailable_reason = ""
-    allow_direct_add = _user_explicitly_requested_add(user_message)
+    allow_direct_add = _user_explicitly_requested_add(user_message) and not is_generic_order
     is_wellness_query = _is_health_wellness_query(user_message)
+    prior_wellness_query = any(
+        _is_health_wellness_query(m.get("content", ""))
+        for m in history[-4:]
+        if m.get("role") == "user"
+    )
     profile_diet = (profile.get("diet") or "veg").lower()
     input_tokens = 0
     output_tokens = 0
@@ -788,6 +884,136 @@ async def run_genie_turn(
 
     event_queue: list[dict[str, Any]] = []
     skip_mcp_init = _is_pure_small_talk(user_message)
+
+    async def _run_direct_choose_dish_with_session(session: ClientSession) -> None:
+        """Directly resolve live MCP dish options for generic order prompts like 'ok order it'."""
+        nonlocal final_text, latest_choices, unavailable_choice, unavailable_reason
+
+        exact_diet = (
+            False
+            if profile_diet == "general"
+            else not (prior_wellness_query and profile_diet in ("nonveg", "eggetarian"))
+        )
+
+        async def _mcp_call(tool_name: str, clean_args: dict[str, Any]) -> dict[str, Any]:
+            call_t0 = time.perf_counter()
+            event_queue.append({"event": "tool_start", "data": {"tool": tool_name, "args": clean_args}})
+            res = await session.call_tool(tool_name, clean_args)
+            parsed = parse_tool_result(res)
+            turn_canonical_texts.extend(_collect_tool_canonical_texts(tool_name, parsed))
+            for typo, canonical in (parsed.get("query_corrections") or {}).items():
+                turn_query_corrections[str(typo).lower()] = str(canonical)
+            dur_ms = round((time.perf_counter() - call_t0) * 1000, 1)
+            ok = bool(parsed.get("ok", True))
+            entry = {
+                "tool": tool_name,
+                "args": clean_args,
+                "ok": ok,
+                "duration_ms": dur_ms,
+                "error": parsed.get("error") if not ok else None,
+                "summary": _summarize_tool_output(tool_name, parsed),
+            }
+            tool_trace.append(entry)
+            tools_run_this_turn.add(tool_name)
+            event_queue.append({"event": "tool_end", "data": entry})
+            return parsed
+
+        last_assistant_text = next(
+            (str(m.get("content") or "") for m in reversed(history) if m.get("role") == "assistant"),
+            "",
+        )
+        mentioned_dishes = _extract_mentioned_base_dishes(last_assistant_text)
+
+        valid_refs: list[tuple[str, str]] = []
+        seen_ref_pairs: set[tuple[str, str]] = set()
+        for ref in (recent_choices or [])[:12]:
+            rid = str(ref.get("restaurant_id") or "").strip()
+            did = str(ref.get("dish_id") or "").strip()
+            if rid and did and (rid, did) not in seen_ref_pairs:
+                seen_ref_pairs.add((rid, did))
+                valid_refs.append((rid, did))
+
+        resolved: list[dict[str, Any]] = []
+
+        # Helper: search live safe dishes matching dish names mentioned in the latest assistant message
+        async def _try_mentioned_dishes() -> list[dict[str, Any]]:
+            found: list[dict[str, Any]] = []
+            seen_keys: set[tuple[str, str]] = set()
+            for dish_q in mentioned_dishes[:4]:
+                if len(found) >= 8:
+                    break
+                parsed = await _mcp_call(
+                    "search_restaurants",
+                    {
+                        "query": dish_q,
+                        "open_only": True,
+                        "exact_diet_only": exact_diet,
+                        "sort_by": "rating",
+                        "limit": 2,
+                    },
+                )
+                if not parsed.get("ok", True):
+                    continue
+                for choice in _extract_choices_from_search(parsed):
+                    key = (choice["restaurant_id"], choice["dish_id"])
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    found.append(choice)
+                    if len(found) >= 8:
+                        break
+            return found
+
+        # Helper: refresh exact dish refs from recent DishChoicesCard via MCP get_menu
+        async def _try_recent_refs() -> list[dict[str, Any]]:
+            by_rest: dict[str, set[str]] = {}
+            for rid, did in valid_refs:
+                if rid not in by_rest and len(by_rest) >= 4:
+                    continue
+                by_rest.setdefault(rid, set()).add(did)
+            by_key: dict[tuple[str, str], dict[str, Any]] = {}
+            for rid, wanted_ids in by_rest.items():
+                parsed = await _mcp_call(
+                    "get_menu",
+                    {
+                        "restaurant_id": rid,
+                        "safe_only": True,
+                        "exact_diet_only": exact_diet,
+                    },
+                )
+                if not parsed.get("ok", True):
+                    continue
+                for choice in _extract_specific_choices_from_menu(parsed, wanted_ids):
+                    by_key[(choice["restaurant_id"], choice["dish_id"])] = choice
+            return [by_key[pair] for pair in valid_refs if pair in by_key][:8]
+
+        # If the latest assistant reply explicitly mentioned dishes and there are no recent card refs,
+        # prefer those mentioned dishes; if recent card refs exist, refresh them first for exact match.
+        if valid_refs:
+            resolved = await _try_recent_refs()
+        if not resolved and mentioned_dishes:
+            resolved = await _try_mentioned_dishes()
+        if not resolved:
+            parsed = await _mcp_call(
+                "search_restaurants",
+                {
+                    "open_only": True,
+                    "exact_diet_only": exact_diet,
+                    "sort_by": "rating",
+                    "limit": 8,
+                },
+            )
+            if parsed.get("ok", True):
+                resolved = _extract_choices_from_search(parsed)
+
+        if resolved:
+            latest_choices = resolved[:8]
+            unavailable_choice = False
+            final_text = "Choose your dish below — you can add or remove items right here."
+        else:
+            unavailable_choice = True
+            unavailable_reason = "No matching open dishes are available right now."
+            final_text = "Not available now — try again later."
 
     async def _run_graph_with_session(session: ClientSession | None) -> None:
         nonlocal final_text, input_tokens, output_tokens
@@ -1054,7 +1280,7 @@ async def run_genie_turn(
 
     # Note: we cannot `yield` inside the nested helper, so drain queued tool events directly after exit.
 
-    active_model = {"name": selected_model}
+    active_model = {"name": "direct_mcp" if is_generic_order else selected_model}
     if skip_mcp_init:
         await _run_graph_with_session(None)
     else:
@@ -1065,7 +1291,10 @@ async def run_genie_turn(
             async with streamable_http_client(target_mcp_url, http_client=http_client) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
-                    await _run_graph_with_session(session)
+                    if is_generic_order:
+                        await _run_direct_choose_dish_with_session(session)
+                    else:
+                        await _run_graph_with_session(session)
 
     while event_queue:
         yield event_queue.pop(0)
@@ -1109,7 +1338,13 @@ async def run_genie_turn(
     if latest_cart is not None:
         yield {"event": "cart_update", "data": latest_cart}
     if emitted_choices:
-        yield {"event": "choices", "data": {"choices": emitted_choices}}
+        yield {
+            "event": "choices",
+            "data": {
+                "choices": emitted_choices,
+                **({"inline_cart": True} if is_generic_order else {}),
+            },
+        }
     if unavailable_choice and step_name == "unavailable":
         yield {
             "event": "unavailable",
