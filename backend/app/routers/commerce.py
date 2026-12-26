@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
@@ -47,6 +48,7 @@ class AddToCartRequest(BaseModel):
     quantity: int = Field(default=1, ge=1, le=50)
     notes: str = Field(default="", max_length=255)
     replace_cart: bool = False
+    allow_multi_restaurant: bool = False
 
 
 class UpdateCartItemRequest(BaseModel):
@@ -56,6 +58,7 @@ class UpdateCartItemRequest(BaseModel):
 class PlaceOrderRequest(BaseModel):
     confirmation_id: str
     high_value_confirmed: bool = False
+    payment_method: Literal["UPI", "CARD", "COD", "NETBANKING", "WALLET"] | None = None
 
 
 class CancelOrderRequest(BaseModel):
@@ -151,6 +154,7 @@ def add_cart_item(
             quantity=payload.quantity,
             notes=payload.notes,
             replace_cart=payload.replace_cart,
+            allow_multi_restaurant=payload.allow_multi_restaurant,
         )
     except GuardrailError as err:
         raise _handle_guardrail(err)
@@ -206,6 +210,7 @@ def place_order(
             user,
             confirmation_id=payload.confirmation_id,
             high_value_confirmed=payload.high_value_confirmed,
+            payment_method=payload.payment_method,
         )
         broadcaster.publish(order["order_id"], order)
         return order

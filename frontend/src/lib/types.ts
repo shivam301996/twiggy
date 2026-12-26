@@ -1,4 +1,18 @@
-export type DietType = "veg" | "jain" | "eggetarian" | "nonveg";
+export type DietType = "general" | "veg" | "jain" | "eggetarian" | "nonveg";
+
+export type PaymentMethod = "UPI" | "CARD" | "COD" | "NETBANKING" | "WALLET";
+
+export interface RefundBreakdown {
+  amount_debited: number;
+  gst_deducted: number;
+  delivery_handling_fee_deducted: number;
+  order_gst: number;
+  order_delivery_handling_fee: number;
+  amount_returned: number;
+  refund_channel: string;
+  refund_eta: string;
+  refund_status: string;
+}
 
 export interface UserProfile {
   user_id: string;
@@ -18,6 +32,8 @@ export interface UserProfile {
 export interface CartItem {
   dish_id: string;
   name: string;
+  restaurant_id?: string;
+  restaurant_name?: string;
   quantity: number;
   unit_price: number;
   line_total: number;
@@ -29,18 +45,22 @@ export interface CartItem {
   notes?: string;
 }
 
+export interface RestaurantRef {
+  id: string;
+  name: string;
+  city: string;
+  is_open: boolean;
+  distance_km: number;
+  is_far?: boolean;
+  distance_threshold_km?: number;
+  distance_warning?: string | null;
+}
+
 export interface CartData {
   cart_id: string;
-  restaurant: {
-    id: string;
-    name: string;
-    city: string;
-    is_open: boolean;
-    distance_km: number;
-    is_far?: boolean;
-    distance_threshold_km?: number;
-    distance_warning?: string | null;
-  } | null;
+  restaurant: RestaurantRef | null;
+  restaurants?: RestaurantRef[];
+  is_multi_restaurant?: boolean;
   items: CartItem[];
   subtotal: number;
   taxes: number;
@@ -56,6 +76,8 @@ export interface PreviewData {
   confirmation_id: string;
   expires_at: string;
   restaurant: CartData["restaurant"];
+  restaurants?: RestaurantRef[];
+  is_multi_restaurant?: boolean;
   delivery_address: string;
   items: CartItem[];
   subtotal: number;
@@ -80,16 +102,27 @@ export interface OrderData {
   order_id: string;
   restaurant_id: string;
   restaurant_name: string;
+  restaurant_names?: string[];
+  is_multi_restaurant?: boolean;
   confirmation_id: string;
   status: "PLACED" | "ACCEPTED" | "PREPARING" | "OUT_FOR_DELIVERY" | "DELIVERED" | "CANCELLED";
   subtotal: number;
   taxes: number;
   delivery_fee: number;
   total: number;
+  payment_method?: PaymentMethod | null;
+  payment_method_label?: string | null;
+  refund_amount?: number | null;
+  refund_channel?: string | null;
+  refund_status?: string | null;
+  refund_eta?: string | null;
+  refund_breakdown?: RefundBreakdown | null;
   delivery_eta_mins: number;
   delivery_address: string;
   items: CartItem[];
   placed_at: string;
+  cancelled_at?: string | null;
+  cancel_reason?: string | null;
   events: OrderEvent[];
 }
 
@@ -138,6 +171,7 @@ export interface SuggestionsData {
   ist_hour: number;
   weather: {
     temperature_c: number;
+    weather_code?: number;
     condition: string;
     source: string;
   };
@@ -155,3 +189,41 @@ export const ALLERGEN_OPTIONS = [
   "egg",
   "shellfish",
 ] as const;
+
+export type FeedbackCategory = "general" | "order" | "bug" | "feature" | "food_quality" | "delivery" | "other";
+
+export interface FeedbackItem {
+  id: string;
+  order_id?: string | null;
+  category: FeedbackCategory;
+  rating: number | null;
+  subject: string;
+  message: string;
+  created_at: string;
+}
+
+export interface ForgotPasswordResponse {
+  ok: boolean;
+  message: string;
+  reset_delivery: "email" | "demo";
+  expires_in_minutes: number;
+  demo_reset_code: string | null;
+}
+
+export interface SupportEmailItem {
+  id: string;
+  to_email: string;
+  from_email: string;
+  order_id: string | null;
+  subject: string;
+  body: string;
+  status: string;
+  created_at: string;
+}
+
+export interface SupportAssistantResponse {
+  reply: string;
+  source: "llm" | "db_grounded";
+  recent_order_id: string | null;
+  cancellable_order_id: string | null;
+}

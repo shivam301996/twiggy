@@ -21,6 +21,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.config import settings  # noqa: E402
 from app.db import SessionLocal, init_db  # noqa: E402
+from app.embeddings import sync_semantic_embeddings  # noqa: E402
 from app.models import Dish, Restaurant  # noqa: E402
 
 INJECTION_PATTERNS = [
@@ -125,6 +126,8 @@ def seed_catalogue(db: Session, data_dir: Path | None = None) -> dict[str, int]:
 
     db.commit()
 
+    embed_stats = sync_semantic_embeddings(db)
+
     total_restaurants = db.scalar(select(func.count()).select_from(Restaurant)) or 0
     total_dishes = db.scalar(select(func.count()).select_from(Dish)) or 0
     return {
@@ -132,6 +135,7 @@ def seed_catalogue(db: Session, data_dir: Path | None = None) -> dict[str, int]:
         "dishes": total_dishes,
         "closed_restaurants": closed_count,
         "flagged_injections": injected_count,
+        "semantic_embeddings": embed_stats["total"],
     }
 
 

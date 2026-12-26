@@ -3,7 +3,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 
-DietType = Literal["veg", "jain", "eggetarian", "nonveg"]
+DietType = Literal["general", "veg", "jain", "eggetarian", "nonveg"]
 
 ALLERGEN_ALIASES: dict[str, str] = {
     "peanuts": "peanut",
@@ -58,6 +58,10 @@ def normalize_allergens(items: list[str] | None) -> list[str]:
 def normalize_diet(diet: str) -> DietType:
     d = diet.strip().lower().replace("-", "").replace("_", "")
     mapping = {
+        "general": "general",
+        "all": "general",
+        "any": "general",
+        "everything": "general",
         "veg": "veg",
         "vegetarian": "veg",
         "jain": "jain",
@@ -67,7 +71,7 @@ def normalize_diet(diet: str) -> DietType:
         "nonvegetarian": "nonveg",
     }
     if d not in mapping:
-        raise ValueError(f"Unsupported diet '{diet}'. Must be one of: veg, jain, eggetarian, nonveg.")
+        raise ValueError(f"Unsupported diet '{diet}'. Must be one of: general, veg, jain, eggetarian, nonveg.")
     return mapping[d]  # type: ignore[return-value]
 
 
@@ -144,10 +148,57 @@ class AuthResponse(BaseModel):
     user: ProfileOut
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str) -> str:
+        e = v.strip().lower()
+        if "@" not in e or "." not in e.split("@")[-1]:
+            raise ValueError("Invalid email address")
+        return e
+
+
+class ForgotPasswordResponse(BaseModel):
+    ok: bool = True
+    message: str
+    reset_delivery: Literal["email", "demo"]
+    expires_in_minutes: int
+    demo_reset_code: str | None = None
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    token: str = Field(min_length=4, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str) -> str:
+        e = v.strip().lower()
+        if "@" not in e or "." not in e.split("@")[-1]:
+            raise ValueError("Invalid email address")
+        return e
+
+    @field_validator("token")
+    @classmethod
+    def _clean_token(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Reset code cannot be empty.")
+        return cleaned
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
 class EvalTokenRequest(BaseModel):
     """Exact automated-grader contract:
     POST /api/eval/token
-    {"diet": "veg" | "jain" | "eggetarian" | "nonveg", "allergens": [...], "city": "...", "budget": 500}
+    {"diet": "general" | "veg" | "jain" | "eggetarian" | "nonveg", "allergens": [...], "city": "...", "budget": 500}
     """
 
     diet: str = "veg"

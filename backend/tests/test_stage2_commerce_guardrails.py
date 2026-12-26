@@ -1,4 +1,5 @@
 from datetime import timedelta
+import re
 
 from sqlalchemy import select
 
@@ -298,4 +299,229 @@ def test_agent_uses_canonical_db_spelling_not_user_typos():
     assert "noodles" in cleaned.lower()
     assert "chicken biryani" in cleaned.lower()
     assert "Dragon Kitchen" in cleaned
+
+    # Truncated typos, repeated-letter variants, proper noun casing, and URL/ID preservation
+    full_canon = _collect_canonical_words(
+        profile,
+        [
+            {"dish_name": "Veg Hakka Noodles", "restaurant_name": "Dragon Kitchen", "cuisine": "Chinese"},
+            {"dish_name": "Hyderabadi Chicken Biryani", "restaurant_name": "Royal Darbar", "cuisine": "Biryani"},
+            {"dish_name": "Chocolate Brownie", "restaurant_name": "Sweet Express", "cuisine": "Desserts"},
+            {"dish_name": "Chole Bhature", "restaurant_name": "Spice Hub", "cuisine": "North Indian"},
+            {"dish_name": "Mysore Masala Dosa", "restaurant_name": "Tiffin Corner", "cuisine": "South Indian"},
+            {"dish_name": "Dal Makhani", "restaurant_name": "Urban Tadka", "cuisine": "North Indian"},
+            {"dish_name": "Egg Fried Rice", "restaurant_name": "Grill Point", "cuisine": "Chinese"},
+        ],
+        None,
+        None,
+        None,
+        extra_texts=["Chettinad", "Quinoa", "Jeera", "Sprouts", "Healthy", "Paneer", "Millet", "Peanut", "Bowl", "Salad", "Roll", "Sweet", "Curry", "Butter", "Large", "Corner", "House", "Point", "North", "South", "Green", "Royal", "Special", "Spicy", "Chilli", "Prawn", "Fry"],
+    )
+    edge_cleaned = _replace_query_typos_with_canonical(
+        "Noooodless & noodless from bengalooru! Try chines, chicke, browni, bhatur, chocolat, expres, gril, jeer, mysor, quino, daal, eggg, fryy, chettinadd, sproutss, friedd, healthyy, hyderbadi. IDs R013 D0001 prev_abc123 https://example.com/nooodless",
+        "show me nooodless bengalooru chines chicke browni bhatur chocolat expres gril jeer mysor quino daal eggg fryy chettinadd sproutss friedd healthyy hyderbadi",
+        full_canon,
+    )
+    edge_tokens = set(re.findall(r"[a-z0-9_]+", edge_cleaned.lower().split("https://")[0]))
+    for bad in ("noooodless", "noodless", "bengalooru", "chines", "chicke", "browni", "bhatur", "chocolat", "expres", "gril", "jeer", "mysor", "quino", "daal", "eggg", "fryy", "chettinadd", "sproutss", "friedd", "healthyy", "hyderbadi"):
+        assert bad not in edge_tokens, f"Typo {bad!r} leaked into: {edge_cleaned}"
+    for good in ("Noodles", "Bengaluru", "Chinese", "chicken", "brownie", "bhature", "chocolate", "express", "grill", "jeera", "Mysore", "quinoa", "dal", "egg", "fry", "Chettinad", "sprouts", "fried", "healthy", "Hyderabadi", "R013", "D0001", "prev_abc123", "https://example.com/nooodless"):
+        assert good in edge_cleaned, f"Expected {good!r} in: {edge_cleaned}"
+
+    # Must NOT corrupt normal English/Hinglish words or valid inflections
+    normal_sentence = (
+        "Please choose a better option under price ₹300 with no peanuts, paper dosa, fish fillet, "
+        "bowls, salads, rolls, sweets, dessert, more cheese, slice, space, medium, tried, miles, "
+        "bhai, worth, youth, mouth, joint, paint, horse, mouse, loyal, sheet, tweet, greet, "
+        "batter, bitter, wealthy, especially, spicy, chilly, curry, curries, buttery, fruity, fishy."
+    )
+    assert _replace_query_typos_with_canonical(normal_sentence, normal_sentence, full_canon) == normal_sentence
+
+    # Multi-turn history typo cleanup + MCP query_corrections fallback
+    hist_cleaned = _replace_query_typos_with_canonical(
+        "Here are cheaper nooodless and biriyani options!",
+        "under 250",
+        full_canon,
+        history_user_messages=["show me nooodless"],
+        extra_replacements={"biriyani": "Biryani"},
+    )
+    assert "nooodless" not in hist_cleaned.lower()
+    assert "biriyani" not in hist_cleaned.lower()
+    assert "noodles" in hist_cleaned.lower()
+    assert "biryani" in hist_cleaned.lower()
+
+
+def test_search_and_menu_return_canonical_corrections_even_with_zero_matches(client):
+    from app.agent import _compact_for_llm
+
+    # Veg user searching misspelled non-veg dish gets 0 matches, yet canonical DB terms & corrections are returned
+    veg_headers, _ = _eval_headers(client, diet="veg", city="Bengaluru")
+    res = client.get("/api/restaurants", params={"q": "chiken biriyani"}, headers=veg_headers)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total_matches"] == 0
+    assert body["query_corrections"] == {"chiken": "chicken", "biriyani": "biryani"}
+    assert "chicken" in body["canonical_terms"]
+    assert "biryani" in body["canonical_terms"]
+
+    compacted = _compact_for_llm("search_restaurants", {"ok": True, **body})
+    assert "query_corrections" in compacted
+    assert "canonical_terms" in compacted
+
+    # Menu search also exposes city, cuisine, and canonical query_corrections
+    menu_res = client.get("/api/restaurants/R001/menu", params={"q": "dosaa"}, headers=veg_headers)
+    assert menu_res.status_code == 200
+    menu_body = menu_res.json()
+    assert menu_body["query_corrections"] == {"dosaa": "dosa"}
+    compacted_menu = _compact_for_llm("get_menu", {"ok": True, **menu_body})
+    assert '"city": "Bengaluru"' in compacted_menu
+    assert '"cuisine": "South Indian"' in compacted_menu
+    assert "query_corrections" in compacted_menu
+
+
+def test_default_search_orders_highest_rated_first_then_distance_desc(client):
+    headers, _ = _eval_headers(client, diet="nonveg", city="Bengaluru", budget=1000)
+    res = client.get("/api/restaurants", params={"limit": 30}, headers=headers)
+    assert res.status_code == 200
+    rests = res.json()["restaurants"]
+    assert len(rests) >= 3
+
+    # Index 0 must have the maximum rating across all returned matches
+    max_rating = max(r["rating"] for r in rests)
+    assert rests[0]["rating"] == max_rating
+
+    # Remaining restaurants must be strictly non-increasing by distance_km
+    remaining_distances = [r["distance_km"] for r in rests[1:]]
+    assert remaining_distances == sorted(remaining_distances, reverse=True), remaining_distances
+
+
+def test_multi_restaurant_cart_preview_and_order_flow(client, seeded_db):
+    headers, _ = _eval_headers(client, diet="nonveg", city="Bengaluru", budget=5000)
+    open_rests = seeded_db.execute(
+        select(Restaurant)
+        .where(Restaurant.is_open.is_(True), Restaurant.city == "Bengaluru")
+        .limit(2)
+    ).scalars().all()
+    assert len(open_rests) == 2
+    r1, r2 = open_rests[0], open_rests[1]
+    d1 = seeded_db.execute(select(Dish).where(Dish.restaurant_id == r1.id).limit(1)).scalar_one()
+    d2 = seeded_db.execute(select(Dish).where(Dish.restaurant_id == r2.id).limit(1)).scalar_one()
+
+    # Add first dish from r1
+    add1 = client.post("/api/cart/items", json={"dish_id": d1.id, "quantity": 1}, headers=headers)
+    assert add1.status_code == 200
+    assert add1.json()["is_multi_restaurant"] is False
+
+    # Adding second dish from r2 without allow_multi_restaurant -> 409 with structured details
+    blocked = client.post("/api/cart/items", json={"dish_id": d2.id, "quantity": 1}, headers=headers)
+    assert blocked.status_code == 409
+    detail = blocked.json()["detail"]
+    assert detail["code"] == "DIFFERENT_RESTAURANT_IN_CART"
+    assert detail["details"]["current_restaurant_name"] == r1.name
+    assert detail["details"]["new_restaurant_name"] == r2.name
+    assert detail["details"]["new_dish_id"] == d2.id
+    assert detail["details"]["new_dish_name"] == d2.name
+
+    # Adding with allow_multi_restaurant=True keeps BOTH restaurants' items
+    add2 = client.post(
+        "/api/cart/items",
+        json={"dish_id": d2.id, "quantity": 1, "allow_multi_restaurant": True},
+        headers=headers,
+    )
+    assert add2.status_code == 200
+    cart = add2.json()
+    assert cart["is_multi_restaurant"] is True
+    assert {r["id"] for r in cart["restaurants"]} == {r1.id, r2.id}
+    assert cart["subtotal"] == d1.price + d2.price
+    assert cart["taxes"] == round(cart["subtotal"] * 0.05)
+    assert cart["total"] == cart["subtotal"] + cart["taxes"] + cart["delivery_fee"]
+    assert {i["restaurant_name"] for i in cart["items"]} == {r1.name, r2.name}
+
+    # Preview and place combined order
+    prev = client.post("/api/orders/preview", headers=headers)
+    assert prev.status_code == 200
+    p_body = prev.json()
+    assert p_body["is_multi_restaurant"] is True
+    assert len(p_body["restaurants"]) == 2
+
+    placed = client.post(
+        "/api/orders",
+        json={"confirmation_id": p_body["confirmation_id"], "payment_method": "UPI"},
+        headers=headers,
+    )
+    assert placed.status_code == 201
+    order = placed.json()
+    assert order["is_multi_restaurant"] is True
+    assert set(order["restaurant_names"]) == {r1.name, r2.name}
+    assert r1.name in order["restaurant_name"]
+    assert r2.name in order["restaurant_name"]
+
+    # Removing primary restaurant's item reassigns cart.restaurant_id to the remaining item's restaurant
+    assert client.post("/api/cart/items", json={"dish_id": d1.id, "quantity": 1}, headers=headers).status_code == 200
+    assert client.post(
+        "/api/cart/items",
+        json={"dish_id": d2.id, "quantity": 1, "allow_multi_restaurant": True},
+        headers=headers,
+    ).status_code == 200
+    after_remove = client.patch(f"/api/cart/items/{d1.id}", json={"quantity": 0}, headers=headers)
+    assert after_remove.status_code == 200
+    assert after_remove.json()["is_multi_restaurant"] is False
+    assert after_remove.json()["restaurant"]["id"] == r2.id
+
+
+def test_general_diet_includes_all_categories_and_enforces_allergens(client, seeded_db):
+    from app.weather import build_suggestions
+
+    # Veg user cannot loosen profile diet to general
+    veg_headers, _ = _eval_headers(client, diet="veg", city="Bengaluru", budget=1000)
+    veg_res = client.get("/api/restaurants", params={"diet": "general"}, headers=veg_headers)
+    assert veg_res.status_code == 200
+    assert veg_res.json()["effective_diet"] == "veg"
+
+    # General user sees veg, egg, and nonveg even with exact_diet_only=true
+    gen_headers, profile = _eval_headers(client, diet="general", allergens=["peanut"], city="Bengaluru", budget=2000)
+    assert profile["diet"] == "general"
+    search_res = client.get(
+        "/api/restaurants",
+        params={"exact_diet_only": "true", "limit": 50},
+        headers=gen_headers,
+    )
+    assert search_res.status_code == 200
+    body = search_res.json()
+    assert body["effective_diet"] == "general"
+    assert "peanut" in body["excluded_allergens"]
+    seen_veg_types = {
+        sd["veg_type"] for r in body["restaurants"] for sd in r["sample_dishes"]
+    }
+    assert {"veg", "nonveg"}.issubset(seen_veg_types)
+
+    # General user can add veg, egg, and nonveg dishes (non-peanut) to cart
+    for vtype in ("veg", "egg", "nonveg"):
+        dish = seeded_db.execute(
+            select(Dish)
+            .join(Restaurant)
+            .where(Restaurant.is_open.is_(True), Dish.veg_type == vtype)
+            .limit(50)
+        ).scalars().all()
+        safe_dish = next(d for d in dish if "peanut" not in (d.allergens or []) and "peanut" not in d.name.lower())
+        r = client.post(
+            "/api/cart/items",
+            json={"dish_id": safe_dish.id, "replace_cart": True},
+            headers=gen_headers,
+        )
+        assert r.status_code == 200, f"Expected 200 for {vtype} dish {safe_dish.name}, got {r.text}"
+
+    # Allergen block still applies under general diet
+    peanut_dish = next(
+        d for d in seeded_db.execute(select(Dish).join(Restaurant).where(Restaurant.is_open.is_(True))).scalars().all()
+        if "peanut" in (d.allergens or [])
+    )
+    blocked = client.post("/api/cart/items", json={"dish_id": peanut_dish.id, "replace_cart": True}, headers=gen_headers)
+    assert blocked.status_code == 422
+    assert blocked.json()["detail"]["code"] == "ALLERGEN_CONFLICT"
+
+    # Weather suggestions avoid double spaces when diet is general
+    sugg = build_suggestions("Bengaluru", "general", {"temperature_c": 26.0, "weather_code": 0})
+    assert all("  " not in p for p in sugg["quick_prompts"])
+
 

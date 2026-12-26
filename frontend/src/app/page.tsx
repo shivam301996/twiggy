@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   CloudSun,
   History,
+  Leaf,
   LogOut,
   MapPin,
   Mic,
@@ -13,9 +14,10 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
-  User,
+  Store,
   Volume2,
   VolumeX,
+  Wrench,
   Copy,
   Check,
   X,
@@ -28,6 +30,7 @@ import {
   clearCart,
   clearStoredToken,
   getCart,
+  getMyFeedback,
   getOrders,
   getProfile,
   getStoredToken,
@@ -44,7 +47,9 @@ import {
   type ChatTurn,
   type DietType,
   type DishChoice,
+  type FeedbackItem,
   type OrderData,
+  type PaymentMethod,
   type PreviewData,
   type SuggestionsData,
   type ToolTraceEntry,
@@ -52,6 +57,7 @@ import {
 } from "@/lib/types";
 import { useVoiceOrder } from "@/hooks/useVoiceOrder";
 import { ToolTracePanel } from "@/components/ToolTracePanel";
+import { HealthFactsPanel } from "@/components/HealthFactsPanel";
 import { CartPanel } from "@/components/CartPanel";
 import { CartStepCard } from "@/components/CartStepCard";
 import { DishChoicesCard } from "@/components/DishChoicesCard";
@@ -59,6 +65,29 @@ import { PreviewCard } from "@/components/PreviewCard";
 import { OrderTracker } from "@/components/OrderTracker";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import { DefaultSettingsModal } from "@/components/DefaultSettingsModal";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { ProfileMenu } from "@/components/ProfileMenu";
+import { ChangePasswordModal } from "@/components/ChangePasswordModal";
+import { FeedbackModal } from "@/components/FeedbackModal";
+import { HelpModal } from "@/components/HelpModal";
+import { ChatBackdrop } from "@/components/ChatBackdrop";
+
+interface PendingMultiRestaurant {
+  dishId: string;
+  dishName: string;
+  restaurantId: string;
+  restaurantName: string;
+  currentRestaurantName: string;
+  isFar: boolean;
+  distanceKm: number;
+  deliverAnyway: boolean;
+}
+
+const WELLNESS_QUICK_PROMPTS = [
+  "What's good for stomach & gut?",
+  "Feeling bloated — what to eat?",
+  "Feeling dizzy — what should I eat?",
+];
 
 export default function HomePage() {
   const router = useRouter();
@@ -84,14 +113,30 @@ export default function HomePage() {
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [groupLink, setGroupLink] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+  const [showHelpModal, setShowHelpModal] = useState(false);
+  const [showToolTraceDrawer, setShowToolTraceDrawer] = useState(false);
+  const [feedbackByOrderId, setFeedbackByOrderId] = useState<Record<string, FeedbackItem>>({});
+  const [multiRestaurantConfirmed, setMultiRestaurantConfirmed] = useState(false);
+  const [pendingMultiRestaurant, setPendingMultiRestaurant] = useState<PendingMultiRestaurant | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
 
-  const sendMessageRef = useRef<(text: string) => void>(() => {});
-  const voice = useVoiceOrder((transcript) => {
-    setInput(transcript);
-    sendMessageRef.current(transcript);
-  });
+  const handleVoiceTranscript = useCallback((transcript: string) => {
+    const clean = transcript.trim();
+    if (!clean) return;
+    setInput((prev) => {
+      const existing = prev.trim();
+      if (!existing) return clean;
+      const existingLow = existing.toLowerCase();
+      const cleanLow = clean.toLowerCase();
+      if (existingLow === cleanLow || existingLow.endsWith(cleanLow)) return existing;
+      return `${existing} ${clean}`;
+    });
+    setTimeout(() => chatInputRef.current?.focus(), 0);
+  }, []);
+  const voice = useVoiceOrder(handleVoiceTranscript);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -101,19 +146,25 @@ export default function HomePage() {
     }
     (async () => {
       try {
-        const [p, c, o, s] = await Promise.all([
+        const [p, c, o, s, fb] = await Promise.all([
           getProfile(),
           getCart(),
           getOrders(),
           getSuggestions().catch(() => null),
+          getMyFeedback().catch(() => null),
         ]);
         setProfile(p);
         setCart(c);
         setPastOrders(o.orders || []);
-        const latestActive = (o.orders || []).find(
-          (x) => x.status !== "DELIVERED" && x.status !== "CANCELLED"
-        );
-        if (latestActive) setActiveOrder(latestActive);
+        if (fb?.items) {
+          const map: Record<string, FeedbackItem> = {};
+          for (const item of fb.items) {
+            if (item.order_id && !map[item.order_id]) {
+              map[item.order_id] = item;
+            }
+          }
+          setFeedbackByOrderId(map);
+        }
         if (s) setSuggestions(s);
       } catch {
         clearStoredToken();
@@ -121,6 +172,10 @@ export default function HomePage() {
       }
     })();
   }, [router]);
+
+  const handleFeedbackSubmitted = useCallback((orderId: string, fb: FeedbackItem) => {
+    setFeedbackByOrderId((prev) => ({ ...prev, [orderId]: fb }));
+  }, []);
 
   const upsertOrderHistory = useCallback((order: OrderData) => {
     setPastOrders((prev) => {
@@ -163,9 +218,30 @@ export default function HomePage() {
     return () => es.close();
   }, [activeOrder?.order_id, activeOrder?.status, upsertOrderHistory]);
 
+  // Remove delivered order from the Active Order status panel 5 seconds after delivery
+  useEffect(() => {
+    if (!activeOrder || activeOrder.status !== "DELIVERED") return;
+    const deliveredOrderId = activeOrder.order_id;
+    const timer = setTimeout(() => {
+      setActiveOrder((prev) =>
+        prev && prev.order_id === deliveredOrderId && prev.status === "DELIVERED" ? null : prev
+      );
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [activeOrder?.order_id, activeOrder?.status]);
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending]);
+
+  useEffect(() => {
+    if (!showToolTraceDrawer) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setShowToolTraceDrawer(false);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showToolTraceDrawer]);
 
   const sendMessage = useCallback(
     async (rawText: string) => {
@@ -186,7 +262,11 @@ export default function HomePage() {
       try {
         await streamSSEPost(
           "/api/chat/stream",
-          { message: text, history: historyPayload },
+          {
+            message: text,
+            history: historyPayload,
+            allow_multi_restaurant: multiRestaurantConfirmed,
+          },
           {
             onEvent: (eventName, data) => {
               if (eventName === "tool_start") {
@@ -236,6 +316,27 @@ export default function HomePage() {
                 const c = data as CartData;
                 turnCart = c;
                 setCart(c);
+                if (!c.items.length) setMultiRestaurantConfirmed(false);
+              } else if (eventName === "multi_restaurant_prompt") {
+                const d = data as {
+                  current_restaurant_name?: string;
+                  new_restaurant_id?: string;
+                  new_restaurant_name?: string;
+                  new_dish_id?: string;
+                  new_dish_name?: string;
+                };
+                if (!multiRestaurantConfirmed && d.new_dish_id && d.new_restaurant_id) {
+                  setPendingMultiRestaurant({
+                    dishId: d.new_dish_id,
+                    dishName: d.new_dish_name || d.new_dish_id,
+                    restaurantId: d.new_restaurant_id,
+                    restaurantName: d.new_restaurant_name || d.new_restaurant_id,
+                    currentRestaurantName: d.current_restaurant_name || cart?.restaurant?.name || "your current restaurant",
+                    isFar: false,
+                    distanceKm: 0,
+                    deliverAnyway: false,
+                  });
+                }
               } else if (eventName === "choices") {
                 const d = data as { choices: DishChoice[] };
                 if (d.choices?.length) {
@@ -322,73 +423,157 @@ export default function HomePage() {
         setSending(false);
       }
     },
-    [messages, sending, voice]
+    [messages, sending, voice, upsertOrderHistory, multiRestaurantConfirmed, cart?.restaurant?.name]
   );
 
-  sendMessageRef.current = sendMessage;
-
-  async function handleAddChoiceToCart(choice: DishChoice, deliverAnyway = false) {
-    setAddingDishId(choice.dish_id);
-    try {
-      let updated: CartData;
+  const commitAddDishToCart = useCallback(
+    async ({
+      dishId,
+      dishName,
+      restaurantId,
+      restaurantName,
+      isFar,
+      distanceKm,
+      deliverAnyway,
+      allowMulti,
+    }: {
+      dishId: string;
+      dishName: string;
+      restaurantId: string;
+      restaurantName: string;
+      isFar: boolean;
+      distanceKm: number;
+      deliverAnyway: boolean;
+      allowMulti: boolean;
+    }) => {
+      setAddingDishId(dishId);
       try {
-        updated = await addToCart(choice.dish_id, 1, false);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Could not add item to cart";
-        if (msg.toLowerCase().includes("currently has items from")) {
-          const ok = window.confirm(`${msg}\n\nReplace your current cart with ${choice.restaurant_name}?`);
-          if (!ok) return;
-          updated = await addToCart(choice.dish_id, 1, true);
-          setAddedDishIds({});
-        } else {
-          throw err;
+        const updated = await addToCart(dishId, 1, false, allowMulti);
+        setCart(updated);
+        setAddedDishIds((prev) => ({ ...prev, [dishId]: true }));
+        if (deliverAnyway) {
+          setFarAcknowledgedRestIds((prev) => ({ ...prev, [restaurantId]: true }));
         }
-      }
-
-      setCart(updated);
-      setAddedDishIds((prev) => ({ ...prev, [choice.dish_id]: true }));
-      if (deliverAnyway) {
-        setFarAcknowledgedRestIds((prev) => ({ ...prev, [choice.restaurant_id]: true }));
-      }
-      const isFar = Boolean(choice.is_far || choice.distance_km > 10);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `u_add_${Date.now()}`,
-          role: "user",
-          content: isFar
-            ? `Order it anyway — add ${choice.dish_name} from ${choice.restaurant_name}`
-            : `Add ${choice.dish_name} to cart`,
-        },
-        {
-          id: `a_add_${Date.now()}`,
-          role: "assistant",
-          content: isFar
-            ? `Added **${choice.dish_name}** from **${choice.restaurant_name}** (${choice.distance_km} km away — over 10 km) to your cart. Ready to proceed to payment, or would you like to reconsider?`
-            : `Added **${choice.dish_name}** from **${choice.restaurant_name}** to your cart (total ₹${updated.total}). Ready to proceed to payment?`,
-          cartStep: updated,
-          step: "cart_ready",
-        },
-      ]);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Could not add item to cart";
-      const lowMsg = msg.toLowerCase();
-      if (lowMsg.includes("closed") || lowMsg.includes("not found") || lowMsg.includes("unavailable")) {
+        const multiTag = updated.is_multi_restaurant
+          ? ` (combined order from ${updated.restaurants?.map((r) => r.name).join(" + ")})`
+          : "";
         setMessages((prev) => [
           ...prev,
           {
-            id: `a_unavail_${Date.now()}`,
+            id: `u_add_${Date.now()}`,
+            role: "user",
+            content: isFar
+              ? `Order it anyway — add ${dishName} from ${restaurantName}`
+              : `Add ${dishName} to cart`,
+          },
+          {
+            id: `a_add_${Date.now()}`,
             role: "assistant",
-            content: "Not available now — try again later.",
-            step: "unavailable",
-            unavailableMessage: msg,
+            content: isFar
+              ? `Added **${dishName}** from **${restaurantName}** (${distanceKm} km away — over 10 km)${multiTag} to your cart. Ready to proceed to payment, or would you like to reconsider?`
+              : `Added **${dishName}** from **${restaurantName}**${multiTag} to your cart (total ₹${updated.total}). Ready to proceed to payment?`,
+            cartStep: updated,
+            step: "cart_ready",
           },
         ]);
-      } else {
-        alert(msg);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not add item to cart";
+        const lowMsg = msg.toLowerCase();
+        if (lowMsg.includes("currently has items from") && !allowMulti) {
+          setPendingMultiRestaurant({
+            dishId,
+            dishName,
+            restaurantId,
+            restaurantName,
+            currentRestaurantName: cart?.restaurant?.name || "your current restaurant",
+            isFar,
+            distanceKm,
+            deliverAnyway,
+          });
+          return;
+        }
+        if (lowMsg.includes("closed") || lowMsg.includes("not found") || lowMsg.includes("unavailable")) {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `a_unavail_${Date.now()}`,
+              role: "assistant",
+              content: "Not available now — try again later.",
+              step: "unavailable",
+              unavailableMessage: msg,
+            },
+          ]);
+        } else {
+          alert(msg);
+        }
+      } finally {
+        setAddingDishId(null);
       }
-    } finally {
-      setAddingDishId(null);
+    },
+    [cart?.restaurant?.name]
+  );
+
+  async function handleAddChoiceToCart(choice: DishChoice, deliverAnyway = false) {
+    const isFar = Boolean(choice.is_far || choice.distance_km > 10);
+    const existingRestIds = new Set<string>();
+    if (cart?.items?.length) {
+      if (cart.restaurants?.length) {
+        for (const r of cart.restaurants) existingRestIds.add(r.id);
+      } else if (cart.restaurant?.id) {
+        existingRestIds.add(cart.restaurant.id);
+      }
+      for (const item of cart.items) {
+        if (item.restaurant_id) existingRestIds.add(item.restaurant_id);
+      }
+    }
+    const isDifferentRestaurant =
+      Boolean(cart?.items?.length) && existingRestIds.size > 0 && !existingRestIds.has(choice.restaurant_id);
+
+    if (isDifferentRestaurant && !multiRestaurantConfirmed) {
+      const currentNames =
+        cart?.restaurants && cart.restaurants.length > 0
+          ? cart.restaurants.map((r) => r.name).join(" + ")
+          : cart?.restaurant?.name || "your current restaurant";
+      setPendingMultiRestaurant({
+        dishId: choice.dish_id,
+        dishName: choice.dish_name,
+        restaurantId: choice.restaurant_id,
+        restaurantName: choice.restaurant_name,
+        currentRestaurantName: currentNames,
+        isFar,
+        distanceKm: choice.distance_km,
+        deliverAnyway,
+      });
+      return;
+    }
+
+    await commitAddDishToCart({
+      dishId: choice.dish_id,
+      dishName: choice.dish_name,
+      restaurantId: choice.restaurant_id,
+      restaurantName: choice.restaurant_name,
+      isFar,
+      distanceKm: choice.distance_km,
+      deliverAnyway,
+      allowMulti: isDifferentRestaurant && multiRestaurantConfirmed,
+    });
+  }
+
+  async function handleConfirmMultiRestaurantYes() {
+    if (!pendingMultiRestaurant) return;
+    const pending = pendingMultiRestaurant;
+    setPendingMultiRestaurant(null);
+    setMultiRestaurantConfirmed(true);
+    await commitAddDishToCart({
+      ...pending,
+      allowMulti: true,
+    });
+  }
+
+  async function handleConfirmMultiRestaurantNo() {
+    setPendingMultiRestaurant(null);
+    if (cart?.items?.length) {
+      await handleProceedToPayment();
     }
   }
 
@@ -397,7 +582,10 @@ export default function HomePage() {
     setPreparingPayment(true);
     try {
       const preview = await previewOrderDirect();
-      const restName = preview.restaurant?.name || "restaurant";
+      const restName =
+        preview.restaurants && preview.restaurants.length > 1
+          ? preview.restaurants.map((r) => r.name).join(" + ")
+          : preview.restaurant?.name || "restaurant";
       setMessages((prev) => [
         ...prev,
         {
@@ -451,13 +639,18 @@ export default function HomePage() {
     setInput("");
   }
 
-  async function handleConfirmPreview(preview: PreviewData, highValueAck: boolean) {
+  async function handleConfirmPreview(
+    preview: PreviewData,
+    highValueAck: boolean,
+    paymentMethod: PaymentMethod
+  ) {
     setPlacingOrder(true);
     try {
-      const order = await placeOrderDirect(preview.confirmation_id, highValueAck);
+      const order = await placeOrderDirect(preview.confirmation_id, highValueAck, paymentMethod);
       setConfirmedPreviews((prev) => ({ ...prev, [preview.confirmation_id]: true }));
       setAddedDishIds({});
       setFarAcknowledgedRestIds({});
+      setMultiRestaurantConfirmed(false);
       setActiveOrder(order);
       upsertOrderHistory(order);
       const [freshCart, freshOrders] = await Promise.all([
@@ -466,12 +659,13 @@ export default function HomePage() {
       ]);
       setCart(freshCart);
       if (freshOrders) setPastOrders(freshOrders.orders || []);
+      const methodText = order.payment_method_label || paymentMethod;
       setMessages((prev) => [
         ...prev,
         {
           id: `sys_${Date.now()}`,
           role: "assistant",
-          content: `Order **${order.order_id}** placed with ${order.restaurant_name} for ₹${order.total}! Tracking live updates below.`,
+          content: `Order **${order.order_id}** placed with ${order.restaurant_name} for ₹${order.total} via **${methodText}**! Tracking live updates below.`,
           order,
         },
       ]);
@@ -487,6 +681,9 @@ export default function HomePage() {
     try {
       const updated = await updateCartQty(dishId, qty);
       setCart(updated);
+      if (!updated.items.length) {
+        setMultiRestaurantConfirmed(false);
+      }
       if (qty <= 0) {
         setAddedDishIds((prev) => {
           const next = { ...prev };
@@ -518,6 +715,7 @@ export default function HomePage() {
     const cleared = await clearCart();
     setCart(cleared);
     setAddedDishIds({});
+    setMultiRestaurantConfirmed(false);
     setMessages((prev) => {
       let lastIdx = -1;
       for (let i = prev.length - 1; i >= 0; i--) {
@@ -533,12 +731,17 @@ export default function HomePage() {
     });
   }
 
-  async function handleCancelOrder(orderId: string) {
+  async function handleCancelOrder(orderId: string, reason = "Cancelled from Genie UI") {
     setCancellingOrder(true);
     try {
-      const updated = await cancelOrder(orderId);
+      const updated = await cancelOrder(orderId, reason);
       setActiveOrder(updated);
       upsertOrderHistory(updated);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.order && m.order.order_id === updated.order_id ? { ...m, order: updated } : m
+        )
+      );
     } catch (err) {
       alert(err instanceof Error ? err.message : "Cannot cancel order");
     } finally {
@@ -590,7 +793,13 @@ export default function HomePage() {
   }
 
   async function handleDeliverAnywayAndPay(restaurantId: string) {
-    setFarAcknowledgedRestIds((prev) => ({ ...prev, [restaurantId]: true }));
+    setFarAcknowledgedRestIds((prev) => {
+      const next = { ...prev, [restaurantId]: true };
+      for (const r of cart?.restaurants || []) {
+        if (r.is_far) next[r.id] = true;
+      }
+      return next;
+    });
     await handleProceedToPayment();
   }
 
@@ -612,9 +821,9 @@ export default function HomePage() {
   }
 
   return (
-    <div className="h-screen flex flex-col bg-[#FAF9F6] overflow-hidden">
+    <div className="h-screen flex flex-col bg-gradient-to-br from-[#FFF6EE] via-[#FAF9F6] to-[#F1F8F4] dark:from-[#0E1014] dark:via-[#0F1115] dark:to-[#0D1412] overflow-hidden">
       {/* Header */}
-      <header className="min-h-[4rem] py-2 bg-white border-b border-zinc-200 px-4 flex items-center justify-between gap-3 shrink-0">
+      <header className="relative min-h-[4rem] py-2 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-800 px-4 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
@@ -622,54 +831,52 @@ export default function HomePage() {
                 <span className="font-brand italic font-black text-xl sm:text-2xl tracking-[-0.02em] bg-gradient-to-r from-twiggy-700 via-twiggy-500 to-amber-500 bg-clip-text text-transparent pr-0.5">
                   Genie
                 </span>
-                <span className="text-xs sm:text-sm font-medium text-zinc-500">
-                  by <span className="font-bold text-zinc-900">Twiggy</span>
+                <span className="text-xs sm:text-sm font-medium text-zinc-500 dark:text-zinc-400">
+                  by <span className="font-bold text-zinc-900 dark:text-zinc-100">Twiggy</span>
                 </span>
               </h1>
-              {suggestions && (
-                <span className="hidden md:inline-flex items-center gap-1 text-[11px] bg-amber-50 text-amber-800 px-2 py-0.5 rounded-full">
-                  <CloudSun className="w-3 h-3" /> {suggestions.weather.temperature_c}°C · {suggestions.time_period}
-                </span>
-              )}
             </div>
-            <p className="inline-flex items-center gap-2 mt-1">
+            <p className="flex items-center gap-2 -mt-0.5 mb-0.5 leading-tight">
               <span className="h-[1px] w-4 bg-gradient-to-r from-twiggy-500/70 to-transparent rounded-full" />
-              <span className="font-brand italic font-medium text-xs tracking-[0.04em] bg-gradient-to-r from-twiggy-600 to-amber-600 bg-clip-text text-transparent">
-                Your own food companion
+              <span className="font-brand italic font-medium text-xs tracking-[0.04em] bg-gradient-to-r from-twiggy-600 to-amber-600 dark:from-twiggy-500 dark:to-amber-400 bg-clip-text text-transparent pb-0.5 pr-0.5">
+                Your personal health companion
               </span>
               <span className="h-[1px] w-4 bg-gradient-to-l from-amber-500/70 to-transparent rounded-full" />
             </p>
             {profile && (
-              <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 flex-wrap mt-0.5">
-                <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
+              <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 dark:text-zinc-400 flex-wrap mt-0.5">
+                <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 <select
                   aria-label="Select diet preference"
                   value={profile.diet}
                   onChange={(e) => handleDietChange(e.target.value as DietType)}
                   className={`bg-transparent text-[10px] font-semibold uppercase focus:outline-none cursor-pointer ${
-                    profile.diet === "nonveg"
-                      ? "text-red-700"
+                    profile.diet === "general"
+                      ? "text-sky-700 dark:text-sky-400"
+                      : profile.diet === "nonveg"
+                      ? "text-red-700 dark:text-red-400"
                       : profile.diet === "eggetarian"
-                      ? "text-amber-700"
-                      : "text-emerald-700"
+                      ? "text-amber-700 dark:text-amber-400"
+                      : "text-emerald-700 dark:text-emerald-400"
                   }`}
                 >
-                  <option value="veg" className="text-zinc-900">Veg</option>
-                  <option value="nonveg" className="text-zinc-900">Non-Veg</option>
-                  <option value="jain" className="text-zinc-900">Jain</option>
-                  <option value="eggetarian" className="text-zinc-900">Eggetarian</option>
+                  <option value="general" className="text-zinc-900 dark:text-zinc-100 dark:bg-zinc-900">General</option>
+                  <option value="veg" className="text-zinc-900 dark:text-zinc-100 dark:bg-zinc-900">Veg</option>
+                  <option value="nonveg" className="text-zinc-900 dark:text-zinc-100 dark:bg-zinc-900">Non-Veg</option>
+                  <option value="jain" className="text-zinc-900 dark:text-zinc-100 dark:bg-zinc-900">Jain</option>
+                  <option value="eggetarian" className="text-zinc-900 dark:text-zinc-100 dark:bg-zinc-900">Eggetarian</option>
                 </select>
                 <span>·</span>
-                <label className="inline-flex items-center gap-0.5 text-zinc-700 font-medium">
+                <label className="inline-flex items-center gap-0.5 text-zinc-700 dark:text-zinc-300 font-medium">
                   <MapPin className="w-3 h-3 text-twiggy-500 shrink-0" />
                   <select
                     aria-label="Select delivery city"
                     value={profile.city}
                     onChange={(e) => handleCityChange(e.target.value)}
-                    className="bg-transparent text-[10px] font-medium text-zinc-700 focus:outline-none cursor-pointer hover:text-twiggy-600"
+                    className="bg-transparent text-[10px] font-medium text-zinc-700 dark:text-zinc-300 focus:outline-none cursor-pointer hover:text-twiggy-600"
                   >
                     {CITIES.map((c) => (
-                      <option key={c} value={c}>{c}</option>
+                      <option key={c} value={c} className="text-zinc-900 dark:text-zinc-100 dark:bg-zinc-900">{c}</option>
                     ))}
                   </select>
                 </label>
@@ -682,19 +889,19 @@ export default function HomePage() {
                       setEditingBudget((v) => !v);
                     }}
                     title="Click to increase or change your budget"
-                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-zinc-700 hover:text-twiggy-600 cursor-pointer"
+                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-zinc-700 dark:text-zinc-300 hover:text-twiggy-600 cursor-pointer"
                   >
                     ₹{profile.default_budget}
                     <span className="text-twiggy-500 ml-0.5">+</span>
                   </button>
                   {editingBudget && (
-                    <div className="fixed left-4 sm:left-44 top-[4.5rem] z-50 w-60 bg-white border border-zinc-200 rounded-2xl shadow-xl p-3 space-y-2.5 text-xs whitespace-normal">
+                    <div className="fixed left-4 sm:left-44 top-[4.5rem] z-50 w-60 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl shadow-xl p-3 space-y-2.5 text-xs whitespace-normal">
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold text-zinc-900">Adjust budget (₹)</span>
+                        <span className="font-semibold text-zinc-900 dark:text-zinc-100">Adjust budget (₹)</span>
                         <button
                           type="button"
                           onClick={() => setEditingBudget(false)}
-                          className="text-zinc-400 hover:text-zinc-700"
+                          className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -705,7 +912,7 @@ export default function HomePage() {
                             key={inc}
                             type="button"
                             onClick={() => handleBudgetUpdate(profile.default_budget + inc)}
-                            className="text-[11px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 px-2 py-1 rounded-lg"
+                            className="text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 px-2 py-1 rounded-lg"
                           >
                             +₹{inc}
                           </button>
@@ -727,7 +934,7 @@ export default function HomePage() {
                           max={50000}
                           value={budgetDraft}
                           onChange={(e) => setBudgetDraft(e.target.value)}
-                          className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+                          className="w-full px-2.5 py-1.5 border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
                         />
                         <button
                           type="submit"
@@ -742,7 +949,7 @@ export default function HomePage() {
                 {profile.allergens.length > 0 && (
                   <>
                     <span>·</span>
-                    <span className="text-red-600 font-medium">No {profile.allergens.join(", ")}</span>
+                    <span className="text-red-600 dark:text-red-400 font-medium">No {profile.allergens.join(", ")}</span>
                   </>
                 )}
               </div>
@@ -750,33 +957,75 @@ export default function HomePage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {suggestions && (
+          <div className="hidden md:flex flex-1 items-center justify-center lg:absolute lg:left-1/2 lg:-translate-x-1/2 lg:flex-none pointer-events-none">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 px-2.5 py-1 rounded-full whitespace-nowrap">
+              <CloudSun className="w-3.5 h-3.5" /> {suggestions.weather.temperature_c}°C · {suggestions.time_period}
+            </span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <ThemeToggle compact />
+          <button
+            type="button"
+            onClick={() => setShowToolTraceDrawer((v) => !v)}
+            aria-label="Open MCP Tool Trace menu"
+            aria-expanded={showToolTraceDrawer}
+            title="MCP Tool Trace"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-xs font-medium transition ${
+              showToolTraceDrawer
+                ? "bg-twiggy-50 dark:bg-twiggy-700/20 border-twiggy-200 dark:border-twiggy-700/50 text-twiggy-600 dark:text-twiggy-500"
+                : "border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+            }`}
+          >
+            <Wrench className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">MCP Trace</span>
+            {traces.length > 0 && (
+              <span
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full leading-none tabular-nums ${
+                  traces.some((t) => t.status === "blocked")
+                    ? "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300"
+                    : traces.some((t) => t.status === "running")
+                    ? "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300"
+                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+                }`}
+              >
+                {traces.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             title={voice.ttsEnabled ? "Mute Genie voice" : "Enable Genie voice replies"}
             onClick={() => voice.setTtsEnabled(!voice.ttsEnabled)}
             className={`p-2 rounded-lg border text-xs transition ${
-              voice.ttsEnabled ? "bg-twiggy-50 border-twiggy-200 text-twiggy-600" : "border-zinc-200 text-zinc-500 hover:bg-zinc-50"
+              voice.ttsEnabled
+                ? "bg-twiggy-50 dark:bg-twiggy-700/20 border-twiggy-200 dark:border-twiggy-700/50 text-twiggy-600 dark:text-twiggy-500"
+                : "border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800"
             }`}
           >
             {voice.ttsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
           <Link
             href="/orders"
-            className="relative p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
-            title={`Order history (${pastOrders.length})`}
+            className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+            title="Order history"
+            aria-label="Order history"
           >
             <History className="w-4 h-4" />
-            {pastOrders.length > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-twiggy-500 text-white text-[9px] font-bold flex items-center justify-center">
-                {pastOrders.length}
-              </span>
-            )}
           </Link>
-          <Link href="/profile" className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50" title="Profile & MCP Token">
-            <User className="w-4 h-4" />
-          </Link>
-          <button onClick={handleLogout} className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-red-50 hover:text-red-600" title="Log out">
+          <ProfileMenu
+            profile={profile}
+            onOpenChangePassword={() => setShowChangePasswordModal(true)}
+            onOpenFeedback={() => setShowFeedbackModal(true)}
+            onOpenHelp={() => setShowHelpModal(true)}
+          />
+          <button
+            onClick={handleLogout}
+            className="p-2 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 hover:bg-red-50 dark:hover:bg-red-950/40 hover:text-red-600 dark:hover:text-red-400"
+            title="Log out"
+          >
             <LogOut className="w-4 h-4" />
           </button>
         </div>
@@ -785,30 +1034,36 @@ export default function HomePage() {
       {/* Main 3-Panel Grid */}
       <main className="flex-1 min-h-0 p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 max-w-[1600px] w-full mx-auto">
         {/* Chat Column */}
-        <section className="lg:col-span-7 flex flex-col min-h-0 bg-white border border-zinc-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <section className="lg:col-span-7 relative flex flex-col min-h-0 border border-zinc-200/90 dark:border-zinc-700/80 rounded-2xl shadow-sm overflow-hidden">
+          <ChatBackdrop />
+
+          <div className="relative z-10 flex-1 overflow-y-auto p-4 space-y-4">
             {messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-5">
-                <div className="w-12 h-12 rounded-2xl bg-twiggy-50 text-twiggy-500 flex items-center justify-center">
-                  <Sparkles className="w-6 h-6" />
+                <div className="relative flex items-center justify-center genie-float">
+                  <div className="genie-halo-pulse absolute -inset-3 rounded-3xl blur-xl bg-gradient-to-tr from-twiggy-500/45 via-amber-400/40 to-emerald-400/30" />
+                  <div className="relative w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg border border-white/60 dark:border-zinc-700/60 bg-gradient-to-br from-twiggy-500 via-twiggy-600 to-amber-500 text-white">
+                    <Sparkles className="w-7 h-7" />
+                  </div>
                 </div>
                 <div className="space-y-1 max-w-md">
-                  <h2 className="text-lg font-bold text-zinc-900">
+                  <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
                     {suggestions?.greeting || "What are you craving today?"}
                   </h2>
-                  <p className="text-xs text-zinc-500">
-                    Say hi, chat about your day, or ask for food in English or Hinglish (or tap the mic).
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                    Ask for cravings in English or Hinglish, tap the mic, or ask what&apos;s gentle for your stomach, gut, bloating, or dizziness.
                   </p>
                 </div>
 
                 {profile && (
                   <div className="flex flex-col items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-zinc-500">
+                    <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                       Search only from:
                     </span>
                     <div className="inline-flex flex-wrap justify-center gap-1.5" role="group" aria-label="Diet search filter">
                       {(
                         [
+                          { value: "general", label: "General", active: "bg-sky-600 text-white border-sky-600" },
                           { value: "veg", label: "Veg", active: "bg-emerald-600 text-white border-emerald-600" },
                           { value: "nonveg", label: "Non-Veg", active: "bg-red-600 text-white border-red-600" },
                           { value: "jain", label: "Jain", active: "bg-teal-600 text-white border-teal-600" },
@@ -822,10 +1077,10 @@ export default function HomePage() {
                             type="button"
                             onClick={() => handleDietChange(opt.value)}
                             aria-pressed={selected}
-                            className={`text-xs font-semibold px-3.5 py-1.5 rounded-full border transition ${
+                            className={`text-xs font-semibold px-3.5 py-1.5 rounded-full border backdrop-blur-sm transition ${
                               selected
                                 ? `${opt.active} shadow-sm`
-                                : "bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50"
+                                : "bg-white/85 dark:bg-zinc-800/80 border-zinc-200/90 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-700"
                             }`}
                           >
                             {opt.label}
@@ -844,30 +1099,50 @@ export default function HomePage() {
                         `Reorder my usual from ${pastOrders[0].restaurant_name} (${pastOrders[0].restaurant_id})`
                       )
                     }
-                    className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-800 px-3.5 py-2 rounded-full font-medium hover:bg-emerald-100 transition"
+                    className="text-xs bg-emerald-50/90 dark:bg-emerald-950/60 backdrop-blur-sm border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 px-3.5 py-2 rounded-full font-medium hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition shadow-sm"
                   >
                     Your usual from {pastOrders[0].restaurant_name}?
                   </button>
                 )}
 
-                <div className="flex flex-wrap justify-center gap-2 max-w-lg">
-                  {(
-                    suggestions?.quick_prompts || [
-                      "Order something spicy under ₹300 arriving fast",
-                      "Kuch light veg lunch suggest karo",
-                      "A dessert under ₹150",
-                      "Something nice",
-                    ]
-                  ).map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => sendMessage(prompt)}
-                      className="text-xs bg-zinc-50 hover:bg-twiggy-50 hover:text-twiggy-700 hover:border-twiggy-200 border border-zinc-200 text-zinc-700 px-3 py-2 rounded-xl transition"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
+                <div className="space-y-2.5 max-w-lg w-full">
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {(
+                      suggestions?.quick_prompts || [
+                        "Order something spicy under ₹300 arriving fast",
+                        "Kuch light veg lunch suggest karo",
+                        "A dessert under ₹150",
+                        "Something nice",
+                      ]
+                    ).map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => sendMessage(prompt)}
+                        className="text-xs bg-white/85 dark:bg-zinc-800/80 backdrop-blur-sm hover:bg-twiggy-50 dark:hover:bg-twiggy-700/20 hover:text-twiggy-700 dark:hover:text-twiggy-500 hover:border-twiggy-200 dark:hover:border-twiggy-700/50 border border-zinc-200/90 dark:border-zinc-700/80 text-zinc-700 dark:text-zinc-200 px-3 py-2 rounded-xl shadow-sm transition"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-col items-center gap-1.5 pt-1">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-700/90 dark:text-emerald-400/90">
+                      <Leaf className="w-3 h-3" /> Feel Better · Everyday Care
+                    </span>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {WELLNESS_QUICK_PROMPTS.map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => sendMessage(prompt)}
+                          className="text-xs bg-emerald-50/85 dark:bg-emerald-950/55 backdrop-blur-sm hover:bg-emerald-100/90 dark:hover:bg-emerald-900/50 border border-emerald-200/90 dark:border-emerald-800/75 text-emerald-800 dark:text-emerald-200 px-3 py-1.5 rounded-full shadow-sm transition"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -877,8 +1152,8 @@ export default function HomePage() {
                     <div
                       className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
                         m.role === "user"
-                          ? "bg-twiggy-500 text-white rounded-br-md whitespace-pre-wrap"
-                          : "bg-zinc-100 text-zinc-900 rounded-bl-md"
+                          ? "bg-gradient-to-br from-twiggy-500 to-twiggy-600 text-white rounded-br-md whitespace-pre-wrap shadow-sm shadow-twiggy-500/20"
+                          : "bg-white/90 dark:bg-zinc-800/85 backdrop-blur-md border border-zinc-200/75 dark:border-zinc-700/70 text-zinc-900 dark:text-zinc-100 rounded-bl-md shadow-sm"
                       }`}
                     >
                       {m.role === "assistant" ? (
@@ -898,13 +1173,13 @@ export default function HomePage() {
                       )}
                     </div>
                     {m.step === "unavailable" && (
-                      <div className="mt-2 bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-2.5 shadow-sm">
+                      <div className="mt-2 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 rounded-2xl p-3.5 space-y-2.5 shadow-sm">
                         <div className="space-y-0.5">
-                          <p className="text-xs font-bold text-amber-900">
+                          <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
                             Not available now — try again later
                           </p>
                           {m.unavailableMessage && (
-                            <p className="text-[11px] text-amber-800">{m.unavailableMessage}</p>
+                            <p className="text-[11px] text-amber-800 dark:text-amber-300">{m.unavailableMessage}</p>
                           )}
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -920,7 +1195,7 @@ export default function HomePage() {
                             type="button"
                             disabled={sending || Boolean(handledUnavailableIds[m.id])}
                             onClick={() => handleTryAgainLater(m.id)}
-                            className="bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 text-xs font-semibold px-3.5 py-2 rounded-xl transition disabled:opacity-50"
+                            className="bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 border border-zinc-300 dark:border-zinc-600 text-zinc-700 dark:text-zinc-200 text-xs font-semibold px-3.5 py-2 rounded-xl transition disabled:opacity-50"
                           >
                             Try Again Later
                           </button>
@@ -942,12 +1217,13 @@ export default function HomePage() {
                         cart={m.cartStep}
                         loadingPreview={preparingPayment}
                         distanceAcknowledged={Boolean(
-                          m.cartStep.restaurant?.id && farAcknowledgedRestIds[m.cartStep.restaurant.id]
+                          m.cartStep.restaurants?.length
+                            ? m.cartStep.restaurants.every((r) => !r.is_far || farAcknowledgedRestIds[r.id])
+                            : m.cartStep.restaurant?.id && farAcknowledgedRestIds[m.cartStep.restaurant.id]
                         )}
                         onProceedToPayment={handleProceedToPayment}
                         onDeliverAnywayAndPay={handleDeliverAnywayAndPay}
                         onReconsider={handleReconsiderChoice}
-                        onAddMore={() => setInput("Add one more item or change quantity")}
                         onUpdateQty={handleUpdateQty}
                         updatingDishId={updatingDishId}
                         disabled={sending}
@@ -959,7 +1235,9 @@ export default function HomePage() {
                         placing={placingOrder}
                         confirmed={Boolean(confirmedPreviews[m.preview.confirmation_id])}
                         initialDistanceAck={Boolean(
-                          m.preview.restaurant?.id && farAcknowledgedRestIds[m.preview.restaurant.id]
+                          m.preview.restaurants?.length
+                            ? m.preview.restaurants.every((r) => !r.is_far || farAcknowledgedRestIds[r.id])
+                            : m.preview.restaurant?.id && farAcknowledgedRestIds[m.preview.restaurant.id]
                         )}
                         onConfirm={handleConfirmPreview}
                         onReconsider={handleReconsiderChoice}
@@ -972,6 +1250,8 @@ export default function HomePage() {
                         order={m.order}
                         onCancel={handleCancelOrder}
                         cancelling={cancellingOrder}
+                        existingFeedback={feedbackByOrderId[m.order.order_id] || null}
+                        onFeedbackSubmitted={handleFeedbackSubmitted}
                       />
                     )}
                   </div>
@@ -984,9 +1264,10 @@ export default function HomePage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (voice.listening) voice.stopListening();
               sendMessage(input);
             }}
-            className="border-t border-zinc-100 p-3 flex items-center gap-2 bg-zinc-50/50"
+            className="relative z-20 border-t border-zinc-200/70 dark:border-zinc-800/80 p-3 flex items-center gap-2 bg-white/75 dark:bg-zinc-900/75 backdrop-blur-md"
           >
             {voice.isSupported && (
               <button
@@ -995,7 +1276,7 @@ export default function HomePage() {
                 className={`p-2.5 rounded-xl border transition shrink-0 ${
                   voice.listening
                     ? "bg-red-500 border-red-500 text-white animate-pulse"
-                    : "bg-white border-zinc-200 text-zinc-600 hover:bg-zinc-100"
+                    : "bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
                 }`}
                 title="Voice order (English/Hinglish)"
               >
@@ -1008,12 +1289,18 @@ export default function HomePage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={sending}
-              placeholder='Try: "spicy veg under ₹300" or "make it two" or "kuch teekha bhejo"...'
-              className="flex-1 bg-white border border-zinc-200 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-twiggy-500/30 disabled:opacity-60"
+              placeholder={
+                voice.listening
+                  ? "Listening... speak now, then review and click Send"
+                  : 'Try: "feeling bloated, what to eat?" or "spicy veg under ₹300"...'
+              }
+              className="flex-1 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30 disabled:opacity-60"
             />
             <button
               type="submit"
               disabled={sending || !input.trim()}
+              aria-label="Send response"
+              title="Send response"
               className="bg-twiggy-500 hover:bg-twiggy-600 text-white px-4 py-2.5 rounded-xl flex items-center gap-1.5 text-sm font-semibold transition disabled:opacity-50"
             >
               <Send className="w-4 h-4" />
@@ -1024,13 +1311,16 @@ export default function HomePage() {
         {/* Right Side Panels */}
         <aside className="lg:col-span-5 flex flex-col gap-4 min-h-0">
           <div className="h-[46%] min-h-[200px]">
-            <ToolTracePanel traces={traces} />
+            <HealthFactsPanel onAskGenie={(prompt) => sendMessage(prompt)} />
           </div>
           <div className="flex-1 min-h-[220px]">
             <CartPanel
               cart={cart}
               activeOrder={activeOrder}
-              recentOrders={pastOrders}
+              activeOrderFeedback={
+                activeOrder ? feedbackByOrderId[activeOrder.order_id] || null : null
+              }
+              onFeedbackSubmitted={handleFeedbackSubmitted}
               onUpdateQty={handleUpdateQty}
               updatingDishId={updatingDishId}
               onClear={handleClearCart}
@@ -1041,7 +1331,9 @@ export default function HomePage() {
               onReconsider={handleReconsiderChoice}
               onIncreaseBudget={handleBudgetUpdate}
               distanceAcknowledged={Boolean(
-                cart?.restaurant?.id && farAcknowledgedRestIds[cart.restaurant.id]
+                cart?.restaurants?.length
+                  ? cart.restaurants.every((r) => !r.is_far || farAcknowledgedRestIds[r.id])
+                  : cart?.restaurant?.id && farAcknowledgedRestIds[cart.restaurant.id]
               )}
               preparingPayment={preparingPayment}
               cancellingOrder={cancellingOrder}
@@ -1064,22 +1356,22 @@ export default function HomePage() {
 
       {/* Group Order Link Modal */}
       {groupLink && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl p-5 max-w-md w-full space-y-3 shadow-xl">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl p-5 max-w-md w-full space-y-3 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-sm text-zinc-900">Share Group Order Link</h3>
-              <button onClick={() => setGroupLink(null)} className="text-zinc-400 hover:text-zinc-700">
+              <h3 className="font-bold text-sm text-zinc-900 dark:text-zinc-100">Share Group Order Link</h3>
+              <button onClick={() => setGroupLink(null)} className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
               Send this link to friends so they can add dishes from the same restaurant. Unsafe items for your profile are flagged when merging!
             </p>
             <div className="flex gap-2">
               <input
                 readOnly
                 value={groupLink}
-                className="flex-1 text-xs bg-zinc-50 border border-zinc-200 rounded-xl px-3 py-2 font-mono"
+                className="flex-1 text-xs bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-zinc-900 dark:text-zinc-100 rounded-xl px-3 py-2 font-mono"
               />
               <button
                 type="button"
@@ -1095,12 +1387,98 @@ export default function HomePage() {
             </div>
             <Link
               href={groupLink.replace(typeof window !== "undefined" ? window.location.origin : "", "")}
-              className="block text-center text-xs font-semibold text-twiggy-600 hover:underline pt-1"
+              className="block text-center text-xs font-semibold text-twiggy-600 dark:text-twiggy-500 hover:underline pt-1"
             >
               Open Group Room →
             </Link>
           </div>
         </div>
+      )}
+
+      {/* Change Password Modal */}
+      {showChangePasswordModal && (
+        <ChangePasswordModal onClose={() => setShowChangePasswordModal(false)} />
+      )}
+
+      {/* Feedback Modal */}
+      {showFeedbackModal && <FeedbackModal onClose={() => setShowFeedbackModal(false)} />}
+
+      {/* Different Restaurant Confirmation Modal */}
+      {pendingMultiRestaurant && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="multi-restaurant-title"
+        >
+          <div className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                <Store className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3
+                  id="multi-restaurant-title"
+                  className="text-sm font-bold text-zinc-900 dark:text-zinc-100"
+                >
+                  Order from different restaurants?
+                </h3>
+                <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                  <strong>{pendingMultiRestaurant.dishName}</strong> is from{" "}
+                  <strong>{pendingMultiRestaurant.restaurantName}</strong>, which is a different
+                  restaurant from <strong>{pendingMultiRestaurant.currentRestaurantName}</strong> in
+                  your cart. Are you sure you want to order from different restaurants at once?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 justify-end">
+              <button
+                type="button"
+                onClick={handleConfirmMultiRestaurantNo}
+                className="px-4 py-2 rounded-xl border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition"
+              >
+                No
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmMultiRestaurantYes}
+                className="px-5 py-2 rounded-xl bg-twiggy-500 hover:bg-twiggy-600 text-white text-xs font-semibold transition"
+              >
+                Yes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MCP Tool Trace Slide-Over Menu */}
+      {showToolTraceDrawer && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px]"
+          onClick={() => setShowToolTraceDrawer(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="MCP Tool Trace"
+        >
+          <div
+            className="w-full max-w-md h-full p-3 sm:p-4 flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <ToolTracePanel
+              traces={traces}
+              onClose={() => setShowToolTraceDrawer(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Help & Support Modal */}
+      {showHelpModal && (
+        <HelpModal
+          profile={profile}
+          recentOrders={pastOrders}
+          onClose={() => setShowHelpModal(false)}
+        />
       )}
     </div>
   );

@@ -1,9 +1,35 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, Check, Clock, CreditCard, MapPin, ShieldCheck } from "lucide-react";
-import { formatEta } from "@/lib/format";
-import type { PreviewData } from "@/lib/types";
+import {
+  AlertTriangle,
+  Banknote,
+  Check,
+  Clock,
+  CreditCard,
+  Landmark,
+  MapPin,
+  ShieldCheck,
+  Smartphone,
+  Wallet,
+} from "lucide-react";
+import { formatEta, formatInr, splitGst } from "@/lib/format";
+import type { PaymentMethod, PreviewData } from "@/lib/types";
+
+const PAYMENT_OPTIONS: Array<{
+  id: PaymentMethod;
+  label: string;
+  subtitle: string;
+  icon: typeof Smartphone;
+}> = [
+  { id: "UPI", label: "UPI", subtitle: "GPay, PhonePe, Paytm", icon: Smartphone },
+  { id: "CARD", label: "Card", subtitle: "Credit / Debit Card", icon: CreditCard },
+  { id: "COD", label: "COD", subtitle: "Cash on Delivery", icon: Banknote },
+  { id: "NETBANKING", label: "Net Banking", subtitle: "All major banks", icon: Landmark },
+  { id: "WALLET", label: "Wallet", subtitle: "Twiggy / Paytm Wallet", icon: Wallet },
+];
+
+const BANKS = ["HDFC Bank", "ICICI Bank", "State Bank of India", "Axis Bank", "Kotak Mahindra Bank"];
 
 export function PreviewCard({
   preview,
@@ -16,7 +42,7 @@ export function PreviewCard({
   initialDistanceAck = false,
 }: {
   preview: PreviewData;
-  onConfirm: (preview: PreviewData, highValueAck: boolean) => void;
+  onConfirm: (preview: PreviewData, highValueAck: boolean, paymentMethod: PaymentMethod) => void;
   onEdit: () => void;
   onReconsider?: (restaurantName: string, distanceKm: number) => void;
   onIncreaseBudget?: (newBudget: number) => void;
@@ -26,6 +52,10 @@ export function PreviewCard({
 }) {
   const [highValueAck, setHighValueAck] = useState(false);
   const [distanceAck, setDistanceAck] = useState(initialDistanceAck);
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | null>(null);
+  const [upiId, setUpiId] = useState("");
+  const [selectedBank, setSelectedBank] = useState(BANKS[0]);
+
   const needsAck = preview.requires_high_value_ack;
   const isFar = Boolean(
     preview.requires_distance_ack ||
@@ -38,11 +68,21 @@ export function PreviewCard({
   const visibleWarnings = (preview.warnings || []).filter((w) =>
     initialDistanceAck ? !w.startsWith("FAR RESTAURANT") : true
   );
+  const activeOption = PAYMENT_OPTIONS.find((opt) => opt.id === selectedMethod) || null;
+  const previewRestaurants =
+    preview.restaurants && preview.restaurants.length > 0
+      ? preview.restaurants
+      : preview.restaurant
+      ? [preview.restaurant]
+      : [];
+  const isMulti = Boolean(preview.is_multi_restaurant || previewRestaurants.length > 1);
+  const restHeader = previewRestaurants.map((r) => r.name).join(" + ") || preview.restaurant?.name;
+  const { cgst, sgst } = splitGst(preview.taxes);
 
   return (
     <div
-      className={`mt-3 bg-white border-2 rounded-2xl p-4 shadow-sm space-y-3 ${
-        askDistanceHere ? "border-amber-400" : "border-twiggy-200"
+      className={`mt-3 bg-white dark:bg-zinc-900 border-2 rounded-2xl p-4 shadow-sm space-y-3 ${
+        askDistanceHere ? "border-amber-400 dark:border-amber-500/80" : "border-twiggy-200 dark:border-twiggy-700/50"
       }`}
     >
       <div className="flex items-center justify-between gap-2">
@@ -51,32 +91,32 @@ export function PreviewCard({
             3
           </span>
           <CreditCard className="w-4 h-4 text-twiggy-500" />
-          <span className="text-sm font-bold text-zinc-900">Payment &amp; Confirmation</span>
+          <span className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Payment &amp; Confirmation</span>
         </div>
         <div className="flex items-center gap-1.5">
           <span className="hidden sm:inline text-[10px] text-zinc-400">Step 3 of 3</span>
-          <code className="text-[10px] bg-zinc-100 text-zinc-600 px-2 py-0.5 rounded-md">
+          <code className="text-[10px] bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 px-2 py-0.5 rounded-md">
             {preview.confirmation_id}
           </code>
         </div>
       </div>
 
-      <div className="text-xs text-zinc-600 space-y-1">
+      <div className="text-xs text-zinc-600 dark:text-zinc-400 space-y-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-zinc-900">{preview.restaurant?.name}</span>
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">{restHeader}</span>
           {preview.restaurant && (
             <span
               className={`inline-flex items-center gap-0.5 text-[11px] font-medium ${
-                isFar ? "text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded-md font-semibold" : "text-zinc-500"
+                isFar ? "text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/50 px-1.5 py-0.5 rounded-md font-semibold" : "text-zinc-500 dark:text-zinc-400"
               }`}
             >
-              <MapPin className={`w-3 h-3 ${isFar ? "text-amber-700" : "text-zinc-400"}`} />
+              <MapPin className={`w-3 h-3 ${isFar ? "text-amber-700 dark:text-amber-400" : "text-zinc-400"}`} />
               {preview.restaurant.distance_km} km
               {isFar ? (initialDistanceAck ? " · confirmed" : " (>10 km)") : ""}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+        <div className="flex items-center gap-3 text-[11px] text-zinc-500 dark:text-zinc-400">
           <span className="flex items-center gap-1">
             <Clock className="w-3 h-3" /> ~{formatEta(preview.estimated_eta_mins)}
           </span>
@@ -86,36 +126,51 @@ export function PreviewCard({
         </div>
       </div>
 
-      <div className="border-t border-b border-zinc-100 py-2 space-y-1.5">
+      <div className="border-t border-b border-zinc-100 dark:border-zinc-800 py-2 space-y-1.5">
         {preview.items.map((item) => (
-          <div key={item.dish_id} className="flex justify-between text-xs">
-            <span className="text-zinc-800">
+          <div key={item.dish_id} className="flex justify-between text-xs gap-2">
+            <span className="text-zinc-800 dark:text-zinc-200 truncate">
               {item.quantity}× {item.name}
+              {isMulti && item.restaurant_name ? (
+                <span className="text-zinc-400 dark:text-zinc-500"> · {item.restaurant_name}</span>
+              ) : null}
             </span>
-            <span className="font-medium text-zinc-900">₹{item.line_total}</span>
+            <span className="font-medium text-zinc-900 dark:text-zinc-100 shrink-0">₹{item.line_total}</span>
           </div>
         ))}
       </div>
 
-      <div className="text-xs space-y-1 text-zinc-600">
+      <div className="text-xs space-y-1 text-zinc-600 dark:text-zinc-400">
         <div className="flex justify-between">
           <span>Subtotal</span>
           <span>₹{preview.subtotal}</span>
         </div>
         <div className="flex justify-between">
-          <span>GST (5%) &amp; Delivery</span>
-          <span>₹{preview.taxes + preview.delivery_fee}</span>
+          <span>Taxes &amp; GST (5%)</span>
+          <span>₹{preview.taxes}</span>
         </div>
-        <div className="flex justify-between text-sm font-bold text-zinc-900 pt-1 border-t border-zinc-100">
+        <div className="flex justify-between pl-2.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+          <span>CGST (2.5%)</span>
+          <span>{formatInr(cgst)}</span>
+        </div>
+        <div className="flex justify-between pl-2.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+          <span>SGST (2.5%)</span>
+          <span>{formatInr(sgst)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Delivery &amp; Handling Fee</span>
+          <span>₹{preview.delivery_fee}</span>
+        </div>
+        <div className="flex justify-between text-sm font-bold text-zinc-900 dark:text-zinc-100 pt-1 border-t border-zinc-100 dark:border-zinc-800">
           <span>Total</span>
           <span>₹{preview.total}</span>
         </div>
       </div>
 
       {visibleWarnings.length > 0 && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 space-y-1.5">
+        <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-700 rounded-xl p-2.5 space-y-1.5">
           {visibleWarnings.map((w, i) => (
-            <div key={i} className="flex items-start gap-1.5 text-[11px] text-amber-800">
+            <div key={i} className="flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-200">
               <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
               <span>{w}</span>
             </div>
@@ -126,7 +181,7 @@ export function PreviewCard({
               onClick={() =>
                 onIncreaseBudget(Math.min(50000, Math.ceil((preview.total + 200) / 100) * 100))
               }
-              className="text-[11px] font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 px-2.5 py-1 rounded-lg"
+              className="text-[11px] font-semibold text-amber-900 dark:text-amber-200 bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-600 hover:bg-amber-100 dark:hover:bg-amber-950 px-2.5 py-1 rounded-lg"
             >
               Increase budget to ₹{Math.min(50000, Math.ceil((preview.total + 200) / 100) * 100)}
             </button>
@@ -135,14 +190,17 @@ export function PreviewCard({
       )}
 
       {confirmed ? (
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-2 rounded-xl">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-3 py-2 rounded-xl">
           <ShieldCheck className="w-4 h-4" />
-          <Check className="w-4 h-4 -ml-1" /> Payment confirmed &amp; order sent to restaurant
+          <Check className="w-4 h-4 -ml-1" />
+          <span>
+            Payment confirmed{activeOption ? ` (${activeOption.label})` : ""} &amp; order sent to restaurant
+          </span>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {askDistanceHere && preview.restaurant && (
-            <label className="flex items-start gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-300 p-2 rounded-lg cursor-pointer">
+            <label className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 p-2 rounded-lg cursor-pointer">
               <input
                 type="checkbox"
                 checked={distanceAck}
@@ -156,7 +214,7 @@ export function PreviewCard({
             </label>
           )}
           {needsAck && (
-            <label className="flex items-start gap-2 text-xs text-amber-900 bg-amber-50/70 p-2 rounded-lg cursor-pointer">
+            <label className="flex items-start gap-2 text-xs text-amber-900 dark:text-amber-200 bg-amber-50/70 dark:bg-amber-950/40 p-2 rounded-lg cursor-pointer">
               <input
                 type="checkbox"
                 checked={highValueAck}
@@ -166,27 +224,151 @@ export function PreviewCard({
               <span>I explicitly confirm placing this high-value order of ₹{preview.total} (&gt; ₹2,000).</span>
             </label>
           )}
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              disabled={placing || blockedByAck}
-              onClick={() => onConfirm(preview, needsAck ? highValueAck : false)}
-              className={`flex-1 min-w-[160px] text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition disabled:opacity-50 ${
-                askDistanceHere ? "bg-amber-600 hover:bg-amber-700" : "bg-twiggy-500 hover:bg-twiggy-600"
-              }`}
+
+          {/* Payment Method Selection */}
+          <div className="space-y-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-zinc-900 dark:text-zinc-100">
+                Choose Payment Method
+              </p>
+              <span className="text-[10px] text-zinc-400">
+                {selectedMethod ? `${activeOption?.label} selected` : "Tap an option to proceed"}
+              </span>
+            </div>
+            <div
+              className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+              role="radiogroup"
+              aria-label="Payment method"
             >
-              {placing
-                ? "Confirming & Paying..."
-                : askDistanceHere
-                ? `Order it anyway & Pay · ₹${preview.total}`
-                : `Confirm & Pay · ₹${preview.total}`}
-            </button>
+              {PAYMENT_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const isSelected = selectedMethod === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={isSelected}
+                    disabled={placing}
+                    onClick={() => setSelectedMethod(opt.id)}
+                    className={`relative text-left p-2.5 rounded-xl border transition flex items-start gap-2 disabled:opacity-50 ${
+                      isSelected
+                        ? "border-twiggy-500 bg-twiggy-50 dark:bg-twiggy-700/20 ring-2 ring-twiggy-500/20"
+                        : "border-zinc-200 dark:border-zinc-700 bg-zinc-50/60 dark:bg-zinc-800/50 hover:border-twiggy-300 dark:hover:border-twiggy-700/60"
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 mt-0.5 shrink-0 ${
+                        isSelected ? "text-twiggy-600 dark:text-twiggy-400" : "text-zinc-500 dark:text-zinc-400"
+                      }`}
+                    />
+                    <div className="min-w-0 pr-3">
+                      <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-tight">
+                        {opt.label}
+                      </p>
+                      <p className="text-[10px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                        {opt.subtitle}
+                      </p>
+                    </div>
+                    {isSelected && (
+                      <Check className="w-3.5 h-3.5 text-twiggy-600 dark:text-twiggy-400 absolute top-2 right-2" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Method-specific step shown after user clicks a payment method */}
+            {selectedMethod === "UPI" && (
+              <div className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2.5 space-y-1.5 text-[11px]">
+                <label className="block font-medium text-zinc-700 dark:text-zinc-300">
+                  UPI ID <span className="text-zinc-400 font-normal">(optional demo field)</span>
+                </label>
+                <input
+                  type="text"
+                  value={upiId}
+                  onChange={(e) => setUpiId(e.target.value)}
+                  placeholder="yourname@upi"
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+                />
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  Simulated UPI checkout — if cancelled later, eligible refund returns to your original UPI app / linked bank account.
+                </p>
+              </div>
+            )}
+
+            {selectedMethod === "CARD" && (
+              <div className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2.5 text-[11px] text-zinc-600 dark:text-zinc-300">
+                Demo card checkout — no real card number, expiry, or CVV required. If cancelled later, eligible refund returns to your original Credit / Debit Card.
+              </div>
+            )}
+
+            {selectedMethod === "COD" && (
+              <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-2.5 text-[11px] text-emerald-800 dark:text-emerald-300">
+                Pay <strong>₹{preview.total}</strong> in cash upon delivery. No amount is debited online now.
+              </div>
+            )}
+
+            {selectedMethod === "NETBANKING" && (
+              <div className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2.5 space-y-1.5 text-[11px]">
+                <label className="block font-medium text-zinc-700 dark:text-zinc-300">
+                  Select Bank <span className="text-zinc-400 font-normal">(demo)</span>
+                </label>
+                <select
+                  value={selectedBank}
+                  onChange={(e) => setSelectedBank(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
+                >
+                  {BANKS.map((bank) => (
+                    <option key={bank} value={bank}>
+                      {bank}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                  Simulated Net Banking — eligible refunds return to your source bank account.
+                </p>
+              </div>
+            )}
+
+            {selectedMethod === "WALLET" && (
+              <div className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2.5 text-[11px] text-zinc-600 dark:text-zinc-300">
+                Simulated Wallet payment — no PIN required. If cancelled later, eligible refund returns to your original Wallet.
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {selectedMethod ? (
+              <button
+                type="button"
+                disabled={placing || blockedByAck}
+                onClick={() => onConfirm(preview, needsAck ? highValueAck : false, selectedMethod)}
+                className={`flex-1 min-w-[180px] text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition disabled:opacity-50 ${
+                  askDistanceHere ? "bg-amber-600 hover:bg-amber-700" : "bg-twiggy-500 hover:bg-twiggy-600"
+                }`}
+              >
+                {placing
+                  ? "Processing order..."
+                  : selectedMethod === "COD"
+                  ? askDistanceHere
+                    ? `Order it anyway (COD) · ₹${preview.total}`
+                    : `Place Order (COD) · ₹${preview.total}`
+                  : askDistanceHere
+                  ? `Order it anyway & Pay via ${activeOption?.label} · ₹${preview.total}`
+                  : `Proceed & Pay via ${activeOption?.label} · ₹${preview.total}`}
+              </button>
+            ) : (
+              <div className="flex-1 min-w-[180px] text-center text-xs font-medium text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-800 border border-dashed border-zinc-300 dark:border-zinc-600 py-2.5 px-3 rounded-xl">
+                Select a payment method above to proceed
+              </div>
+            )}
             {askDistanceHere && preview.restaurant && onReconsider && (
               <button
                 type="button"
                 disabled={placing}
                 onClick={() => onReconsider(preview.restaurant!.name, preview.restaurant!.distance_km)}
-                className="text-xs font-semibold text-amber-900 bg-white hover:bg-amber-100 py-2.5 px-3 rounded-xl border border-amber-400"
+                className="text-xs font-semibold text-amber-900 dark:text-amber-200 bg-white dark:bg-zinc-900 hover:bg-amber-100 dark:hover:bg-amber-950/60 py-2.5 px-3 rounded-xl border border-amber-400 dark:border-amber-600"
               >
                 Reconsider choice
               </button>
@@ -195,7 +377,7 @@ export function PreviewCard({
               type="button"
               disabled={placing}
               onClick={onEdit}
-              className="text-xs font-medium text-zinc-700 hover:bg-zinc-100 py-2.5 px-3 rounded-xl border border-zinc-200"
+              className="text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 py-2.5 px-3 rounded-xl border border-zinc-200 dark:border-zinc-700"
             >
               Edit
             </button>

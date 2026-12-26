@@ -53,15 +53,24 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def _ensure_column(table_name: str, column_name: str, ddl: str) -> None:
+    cols = {c["name"] for c in inspect(engine).get_columns(table_name)}
+    if column_name not in cols:
+        with engine.begin() as conn:
+            conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {ddl}"))
+
+
 def init_db() -> None:
     from app import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
-    cols = {c["name"] for c in inspect(engine).get_columns("user_profiles")}
-    if "onboarding_completed" not in cols:
-        default_val = "0" if IS_SQLITE else "FALSE"
-        with engine.begin() as conn:
-            conn.execute(
-                text(
-                    f"ALTER TABLE user_profiles ADD COLUMN onboarding_completed BOOLEAN NOT NULL DEFAULT {default_val}"
-                )
-            )
+    default_val = "0" if IS_SQLITE else "FALSE"
+    _ensure_column(
+        "user_profiles",
+        "onboarding_completed",
+        f"onboarding_completed BOOLEAN NOT NULL DEFAULT {default_val}",
+    )
+    _ensure_column("orders", "payment_method", "payment_method VARCHAR(32)")
+    _ensure_column("orders", "refund_amount", "refund_amount INTEGER")
+    _ensure_column("orders", "refund_channel", "refund_channel VARCHAR(120)")
+    _ensure_column("orders", "refund_status", "refund_status VARCHAR(32)")
+    _ensure_column("feedbacks", "order_id", "order_id VARCHAR(64)")

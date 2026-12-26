@@ -7,6 +7,7 @@ import { ALLERGEN_OPTIONS, CITIES, type DietType, type UserProfile } from "@/lib
 
 const BUDGET_PRESETS = [300, 500, 800, 1200] as const;
 const DIET_OPTIONS: { value: DietType; label: string; activeCls: string }[] = [
+  { value: "general", label: "General", activeCls: "bg-sky-50 border-sky-400 text-sky-800 font-semibold" },
   { value: "veg", label: "Veg", activeCls: "bg-emerald-50 border-emerald-400 text-emerald-800 font-semibold" },
   { value: "nonveg", label: "Non-Veg", activeCls: "bg-red-50 border-red-400 text-red-800 font-semibold" },
   { value: "jain", label: "Jain", activeCls: "bg-teal-50 border-teal-400 text-teal-800 font-semibold" },
@@ -80,23 +81,23 @@ export function DefaultSettingsModal({
     >
       <form
         onSubmit={handleSave}
-        className="w-full max-w-md bg-white border border-zinc-200 rounded-3xl shadow-2xl p-6 sm:p-7 space-y-5"
+        className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-3xl shadow-2xl p-6 sm:p-7 space-y-5"
       >
         <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 bg-twiggy-50 text-twiggy-600 px-2.5 py-1 rounded-full text-[11px] font-semibold">
+          <div className="inline-flex items-center gap-1.5 bg-twiggy-50 dark:bg-twiggy-700/20 text-twiggy-600 dark:text-twiggy-500 px-2.5 py-1 rounded-full text-[11px] font-semibold">
             <Sparkles className="w-3.5 h-3.5" /> First-time setup
           </div>
-          <h2 id="default-settings-title" className="text-lg font-bold text-zinc-900 flex items-center gap-2">
+          <h2 id="default-settings-title" className="text-lg font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <SlidersHorizontal className="w-4 h-4 text-twiggy-500" />
             Set your default preferences
           </h2>
-          <p className="text-xs text-zinc-500">
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
             Tell Genie which allergens to hard-block and your usual meal budget. You can change these anytime in Profile.
           </p>
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="default-city-select" className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
+          <label htmlFor="default-city-select" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
             <MapPin className="w-3.5 h-3.5 text-twiggy-500" />
             Delivery city
           </label>
@@ -104,7 +105,7 @@ export function DefaultSettingsModal({
             id="default-city-select"
             value={city}
             onChange={(e) => setCity(e.target.value)}
-            className="w-full px-3.5 py-2 text-xs border border-zinc-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+            className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
           >
             {CITIES.map((c) => (
               <option key={c} value={c}>{c}</option>
@@ -113,10 +114,10 @@ export function DefaultSettingsModal({
         </div>
 
         <div className="space-y-2">
-          <label className="block text-xs font-semibold text-zinc-800">
-            Diet preference (Genie searches only this option)
+          <label className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+            Diet preference (General includes all categories)
           </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="flex flex-wrap gap-2">
             {DIET_OPTIONS.map((opt) => {
               const active = diet === opt.value;
               return (
@@ -128,7 +129,7 @@ export function DefaultSettingsModal({
                   className={`text-xs py-2 px-2.5 rounded-xl border transition ${
                     active
                       ? opt.activeCls
-                      : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100"
+                      : "bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
                   }`}
                 >
                   {opt.label}
@@ -140,7 +141,7 @@ export function DefaultSettingsModal({
 
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-zinc-800 flex items-center gap-1.5">
+            <label className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
               Allergens to block
             </label>
@@ -159,8 +160,8 @@ export function DefaultSettingsModal({
                   aria-pressed={active}
                   className={`text-xs px-3 py-1.5 rounded-full border transition ${
                     active
-                      ? "bg-red-50 border-red-300 text-red-700 font-semibold"
-                      : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100"
+                      ? "bg-red-50 dark:bg-red-950/50 border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 font-semibold"
+                      : "bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
                   }`}
                 >
                   {a.replace("_", " ")}
@@ -171,7 +172,7 @@ export function DefaultSettingsModal({
         </div>
 
         <div className="space-y-2">
-          <label htmlFor="default-budget-input" className="block text-xs font-semibold text-zinc-800">
+          <label htmlFor="default-budget-input" className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200">
             Default budget (₹)
           </label>
           <div className="flex items-center gap-2">
@@ -182,7 +183,7 @@ export function DefaultSettingsModal({
               max={50000}
               value={budget}
               onChange={(e) => setBudget(Number(e.target.value))}
-              className="w-28 px-3 py-2 text-sm border border-zinc-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+              className="w-28 px-3 py-2 text-sm border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
             />
             <div className="flex flex-wrap gap-1.5">
               {BUDGET_PRESETS.map((preset) => (
@@ -192,8 +193,8 @@ export function DefaultSettingsModal({
                   onClick={() => setBudget(preset)}
                   className={`text-xs px-2.5 py-1.5 rounded-lg border transition ${
                     budget === preset
-                      ? "bg-twiggy-50 border-twiggy-300 text-twiggy-700 font-semibold"
-                      : "bg-zinc-50 border-zinc-200 text-zinc-600 hover:bg-zinc-100"
+                      ? "bg-twiggy-50 dark:bg-twiggy-700/20 border-twiggy-300 dark:border-twiggy-600 text-twiggy-700 dark:text-twiggy-500 font-semibold"
+                      : "bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700"
                   }`}
                 >
                   ₹{preset}
@@ -204,7 +205,7 @@ export function DefaultSettingsModal({
         </div>
 
         {error && (
-          <p className="text-xs text-red-600 bg-red-50 p-2.5 rounded-xl">{error}</p>
+          <p className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">{error}</p>
         )}
 
         <div className="flex items-center gap-2.5 pt-1">
@@ -212,7 +213,7 @@ export function DefaultSettingsModal({
             type="button"
             disabled={saving}
             onClick={handleSkip}
-            className="px-4 py-2.5 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 border border-zinc-200 rounded-xl transition disabled:opacity-60"
+            className="px-4 py-2.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl transition disabled:opacity-60"
           >
             Skip for now
           </button>

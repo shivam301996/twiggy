@@ -211,6 +211,10 @@ class Order(Base):
     delivery_eta_mins: Mapped[int] = mapped_column(Integer, nullable=False)
     delivery_address: Mapped[str] = mapped_column(String(255), nullable=False)
     items_snapshot: Mapped[list[dict]] = mapped_column(JSON, nullable=False)
+    payment_method: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    refund_amount: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    refund_channel: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    refund_status: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
     placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
@@ -273,3 +277,68 @@ class GroupOrderItem(Base):
 
     group: Mapped[GroupOrder] = relationship(back_populates="items")
     dish: Mapped[Dish] = relationship()
+
+
+class SemanticEmbedding(Base):
+    """Lightweight L2-normalized TF-IDF vector embeddings stored portably in SQLite/PostgreSQL."""
+
+    __tablename__ = "semantic_embeddings"
+    __table_args__ = (Index("ix_semantic_embeddings_type_id", "entity_type", "entity_id"),)
+
+    entity_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # base_dish | restaurant
+    entity_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_text: Mapped[str] = mapped_column(Text, nullable=False)
+    text_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    vector_json: Mapped[dict[str, float]] = mapped_column(JSON, nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("prt_"))
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Feedback(Base):
+    __tablename__ = "feedbacks"
+    __table_args__ = (Index("ix_feedbacks_user_created", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("fb_"))
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    order_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("orders.id", ondelete="SET NULL"), index=True, nullable=True, default=None
+    )
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="general")
+    rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subject: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class SupportEmail(Base):
+    __tablename__ = "support_emails"
+    __table_args__ = (Index("ix_support_emails_user_created", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("tkt_"))
+    user_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    to_email: Mapped[str] = mapped_column(String(255), nullable=False, default="helpdesk@twiggy.example")
+    from_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="SENT")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

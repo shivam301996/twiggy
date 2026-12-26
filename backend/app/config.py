@@ -18,6 +18,13 @@ class Settings(BaseSettings):
     secret_key: str = "dev-secret-change-in-production"
     token_ttl_hours: int = 24
     confirmation_ttl_seconds: int = 300
+    password_reset_ttl_minutes: int = 15
+    password_reset_demo_mode: bool = True
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "no-reply@twiggy.example"
     high_value_threshold_inr: int = 2000
     far_distance_threshold_km: float = 10.0
 
@@ -54,7 +61,7 @@ CITY_DEFAULT_ADDRESSES: dict[str, str] = {
     "Pune": "Koregaon Park, Pune",
 }
 
-CANONICAL_DIETS = {"veg", "jain", "eggetarian", "nonveg"}
+CANONICAL_DIETS = {"general", "veg", "jain", "eggetarian", "nonveg"}
 CANONICAL_ALLERGENS = {
     "dairy",
     "gluten",

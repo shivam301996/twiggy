@@ -2,10 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
 body {
   background-color: #faf9f6;
   color: #18181b;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+html.dark body {
+  background-color: #0f1115;
+  color: #f4f4f5;
 }
 
 ::-webkit-scrollbar {
@@ -15,6 +29,9 @@ body {
 ::-webkit-scrollbar-thumb {
   background: #d4d4d8;
   border-radius: 9999px;
+}
+html.dark ::-webkit-scrollbar-thumb {
+  background: #3f3f46;
 }
 
 @keyframes yummy-blink {
@@ -30,4 +47,153 @@ body {
 
 .animate-yummy-blink {
   animation: yummy-blink 0.9s ease-in-out infinite;
+}
+
+@keyframes genie-orb-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(32px, 22px, 0) scale(1.08);
+  }
+}
+
+@keyframes genie-orb-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-28px, -20px, 0) scale(1.1);
+  }
+}
+
+@keyframes genie-orb-c {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -26px, 0) scale(1.06);
+  }
+}
+
+@keyframes genie-halo-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes genie-rain-drift {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: -32px 160px;
+  }
+}
+
+@keyframes genie-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.genie-orb-a {
+  animation: genie-orb-a 18s ease-in-out infinite;
+}
+
+.genie-orb-b {
+  animation: genie-orb-b 22s ease-in-out infinite;
+}
+
+.genie-orb-c {
+  animation: genie-orb-c 20s ease-in-out infinite;
+}
+
+.genie-halo-pulse {
+  animation: genie-halo-pulse 4.5s ease-in-out infinite;
+}
+
+.genie-rain-overlay {
+  background-image: repeating-linear-gradient(
+    112deg,
+    transparent 0px,
+    transparent 38px,
+    rgba(100, 145, 165, 0.09) 39px,
+    rgba(100, 145, 165, 0.09) 40px
+  );
+  background-size: 160px 160px;
+  animation: genie-rain-drift 7s linear infinite;
+}
+
+html.dark .genie-rain-overlay {
+  background-image: repeating-linear-gradient(
+    112deg,
+    transparent 0px,
+    transparent 38px,
+    rgba(148, 197, 214, 0.075) 39px,
+    rgba(148, 197, 214, 0.075) 40px
+  );
+}
+
+.genie-float {
+  animation: genie-float 4.2s ease-in-out infinite;
+}
+
+.genie-chat-bg {
+  background: radial-gradient(
+      ellipse 85% 55% at 50% 0%,
+      rgba(251, 146, 60, 0.13) 0%,
+      rgba(253, 186, 116, 0.05) 40%,
+      transparent 74%
+    ),
+    #fffcf7;
+}
+
+html.dark .genie-chat-bg {
+  background: radial-gradient(
+      ellipse 85% 55% at 50% 0%,
+      rgba(249, 115, 22, 0.14) 0%,
+      rgba(251, 146, 60, 0.04) 42%,
+      transparent 74%
+    ),
+    #18181b;
+}
+
+.health-facts-bg {
+  background: radial-gradient(
+      ellipse 90% 65% at 100% 0%,
+      rgba(16, 185, 129, 0.09) 0%,
+      rgba(209, 250, 229, 0.16) 38%,
+      transparent 72%
+    ),
+    #fbfcfb;
+}
+
+html.dark .health-facts-bg {
+  background: radial-gradient(
+      ellipse 90% 65% at 100% 0%,
+      rgba(16, 185, 129, 0.11) 0%,
+      rgba(16, 185, 129, 0.03) 42%,
+      transparent 74%
+    ),
+    #171a19;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .genie-orb-a,
+  .genie-orb-b,
+  .genie-orb-c,
+  .genie-halo-pulse,
+  .genie-rain-overlay,
+  .genie-float {
+    animation: none !important;
+  }
 }

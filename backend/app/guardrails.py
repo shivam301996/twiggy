@@ -16,6 +16,7 @@ DIET_RANK: dict[str, int] = {
     "veg": 1,
     "eggetarian": 2,
     "nonveg": 3,
+    "general": 4,
 }
 
 # High-precision keyword fallbacks for defense in depth (avoids false positives).
@@ -136,7 +137,7 @@ def check_diet_violation(user_diet: str, dish: Dish) -> dict[str, Any] | None:
     veg_type = (dish.veg_type or "").lower()
     name = dish.name or ""
 
-    if diet == "nonveg":
+    if diet in ("nonveg", "general"):
         return None
 
     if diet == "eggetarian":

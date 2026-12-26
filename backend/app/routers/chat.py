@@ -25,6 +25,7 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     history: list[ChatMessage] = Field(default_factory=list)
+    allow_multi_restaurant: bool = False
 
 
 @router.post("/chat/stream")
@@ -70,6 +71,7 @@ async def chat_stream(
                 user_message=payload.message,
                 past_orders=past_orders,
                 mcp_url=mcp_url,
+                allow_multi_restaurant=payload.allow_multi_restaurant,
             ):
                 if await request.is_disconnected():
                     break

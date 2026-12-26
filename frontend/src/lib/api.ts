@@ -1,4 +1,16 @@
-import type { CartData, OrderData, PreviewData, SuggestionsData, UserProfile } from "./types";
+import type {
+  CartData,
+  FeedbackCategory,
+  FeedbackItem,
+  ForgotPasswordResponse,
+  OrderData,
+  PaymentMethod,
+  PreviewData,
+  SuggestionsData,
+  SupportAssistantResponse,
+  SupportEmailItem,
+  UserProfile,
+} from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -51,10 +63,20 @@ export const getProfile = () => apiFetch<UserProfile>("/api/profile");
 export const updateProfile = (data: Partial<UserProfile>) =>
   apiFetch<UserProfile>("/api/profile", { method: "PATCH", body: JSON.stringify(data) });
 export const getCart = () => apiFetch<CartData>("/api/cart");
-export const addToCart = (dishId: string, quantity = 1, replaceCart = false) =>
+export const addToCart = (
+  dishId: string,
+  quantity = 1,
+  replaceCart = false,
+  allowMultiRestaurant = false
+) =>
   apiFetch<CartData>("/api/cart/items", {
     method: "POST",
-    body: JSON.stringify({ dish_id: dishId, quantity, replace_cart: replaceCart }),
+    body: JSON.stringify({
+      dish_id: dishId,
+      quantity,
+      replace_cart: replaceCart,
+      allow_multi_restaurant: allowMultiRestaurant,
+    }),
   });
 export const updateCartQty = (dishId: string, quantity: number) =>
   apiFetch<CartData>(`/api/cart/items/${dishId}`, {
@@ -66,12 +88,17 @@ export const previewOrderDirect = () =>
   apiFetch<PreviewData>("/api/orders/preview", { method: "POST" });
 export const getOrders = () =>
   apiFetch<{ orders: OrderData[] }>("/api/orders", { cache: "no-store" });
-export const placeOrderDirect = (confirmationId: string, highValueConfirmed = false) =>
+export const placeOrderDirect = (
+  confirmationId: string,
+  highValueConfirmed = false,
+  paymentMethod?: PaymentMethod
+) =>
   apiFetch<OrderData>("/api/orders", {
     method: "POST",
     body: JSON.stringify({
       confirmation_id: confirmationId,
       high_value_confirmed: highValueConfirmed,
+      ...(paymentMethod ? { payment_method: paymentMethod } : {}),
     }),
   });
 export const cancelOrder = (orderId: string, reason = "Cancelled from Genie UI") =>
@@ -79,7 +106,65 @@ export const cancelOrder = (orderId: string, reason = "Cancelled from Genie UI")
     method: "POST",
     body: JSON.stringify({ reason }),
   });
+export const forgotPassword = (email: string) =>
+  apiFetch<ForgotPasswordResponse>("/api/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+export const resetPassword = (payload: {
+  email: string;
+  token: string;
+  new_password: string;
+}) =>
+  apiFetch<{ ok: boolean; message: string }>("/api/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+export const changePassword = (payload: {
+  current_password: string;
+  new_password: string;
+}) =>
+  apiFetch<{ ok: boolean; message: string }>("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 export const getSuggestions = () => apiFetch<SuggestionsData>("/api/suggestions");
+
+export const submitFeedback = (payload: {
+  category: FeedbackCategory;
+  rating: number | null;
+  subject: string;
+  message: string;
+  order_id?: string | null;
+}) =>
+  apiFetch<FeedbackItem>("/api/feedback", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const getMyFeedback = () => apiFetch<{ items: FeedbackItem[] }>("/api/feedback", { cache: "no-store" });
+
+export const sendSupportEmail = (payload: {
+  subject: string;
+  body: string;
+  order_id?: string | null;
+}) =>
+  apiFetch<SupportEmailItem>("/api/support/email", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const getMySupportEmails = () =>
+  apiFetch<{ items: SupportEmailItem[] }>("/api/support/emails", { cache: "no-store" });
+
+export const askSupportAssistant = (payload: {
+  message: string;
+  history: Array<{ role: "user" | "assistant"; content: string }>;
+}) =>
+  apiFetch<SupportAssistantResponse>("/api/support/assistant", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 
 export interface SSEHandlers {
   onEvent: (event: string, data: unknown) => void;

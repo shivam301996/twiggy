@@ -7,12 +7,14 @@ from starlette.routing import BaseRoute, Match, Mount
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import settings
-from app.db import init_db
+from app.db import SessionLocal, init_db
+from app.embeddings import sync_semantic_embeddings
 from app.mcp_server import create_mcp_asgi_app, mcp_server
 from app.routers import auth as auth_router
 from app.routers import bonus as bonus_router
 from app.routers import chat as chat_router
 from app.routers import commerce as commerce_router
+from app.routers import support as support_router
 from app.simulator import run_simulator_loop
 
 
@@ -35,6 +37,11 @@ class ExactASGIRoute(BaseRoute):
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    try:
+        with SessionLocal() as db:
+            sync_semantic_embeddings(db)
+    except Exception:
+        pass
     stop_event = asyncio.Event()
     sim_task = None
     if settings.simulator_enabled:
@@ -77,6 +84,7 @@ def create_app() -> FastAPI:
     app.include_router(commerce_router.router)
     app.include_router(chat_router.router)
     app.include_router(bonus_router.router)
+    app.include_router(support_router.router)
 
     # Mount Streamable HTTP MCP server at /mcp (exact match avoids 307 trailing-slash redirects)
     mcp_app = create_mcp_asgi_app()

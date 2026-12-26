@@ -11,3 +11,15 @@ export function formatEta(mins: number | null | undefined): string {
   const minLabel = `${rem} ${rem === 1 ? "min" : "mins"}`;
   return `${hrLabel} ${minLabel}`;
 }
+
+export function splitGst(taxes: number): { cgst: number; sgst: number } {
+  const safe = Math.max(0, Number(taxes) || 0);
+  const cgst = Math.floor(safe * 50) / 100;
+  const sgst = Math.round((safe - cgst) * 100) / 100;
+  return { cgst, sgst };
+}
+
+export function formatInr(amount: number): string {
+  const rounded = Math.round(amount * 100) / 100;
+  return Number.isInteger(rounded) ? `₹${rounded}` : `₹${rounded.toFixed(2)}`;
+}

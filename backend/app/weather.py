@@ -72,17 +72,19 @@ def build_suggestions(city: str, diet: str, weather: dict[str, Any], now: dateti
     code = int(weather.get("weather_code", 0))
     is_rainy = code >= 51
     diet_label = {
+        "general": "",
         "veg": "veg",
         "nonveg": "non-veg",
         "jain": "Jain",
         "eggetarian": "eggetarian",
     }.get((diet or "veg").lower(), diet)
+    diet_tok = f" {diet_label}" if diet_label else ""
 
     if 5 <= hour < 11:
         period = "Breakfast"
         greeting = f"Good morning in {city}! Start fresh."
         prompts = [
-            f"Quick {diet_label} breakfast under ₹250",
+            f"Quick{diet_tok} breakfast under ₹250",
             "Light healthy breakfast arriving fast",
             "Subah ke liye garam nashta bhejo",
         ]
@@ -90,15 +92,15 @@ def build_suggestions(city: str, diet: str, weather: dict[str, Any], now: dateti
         period = "Lunch"
         greeting = f"Lunchtime in {city}!"
         prompts = [
-            f"A hearty {diet_label} lunch under ₹350 under 35 mins",
-            f"Something spicy {diet_label} for lunch under ₹300",
+            f"A hearty{diet_tok} lunch under ₹350 under 35 mins",
+            f"Something spicy{diet_tok} for lunch under ₹300",
             "Kuch light aur tasty lunch dikhao",
         ]
     elif 16 <= hour < 19:
         period = "Evening Snacks"
         greeting = f"Evening craving hour in {city}!"
         prompts = [
-            f"Crispy {diet_label} snack under ₹200",
+            f"Crispy{diet_tok} snack under ₹200",
             "A sweet dessert under ₹150",
             "Shaam ke liye chatpata snack bhejo",
         ]
@@ -106,8 +108,8 @@ def build_suggestions(city: str, diet: str, weather: dict[str, Any], now: dateti
         period = "Dinner" if hour >= 19 else "Late Night"
         greeting = f"{period} cravings in {city}!"
         prompts = [
-            f"Spicy {diet_label} dinner under ₹350",
-            f"Best rated {diet_label} biryani nearby",
+            f"Spicy{diet_tok} dinner under ₹350",
+            f"Best rated{diet_tok} biryani nearby",
             "Raat ke liye comforting dinner suggest karo",
         ]
 

@@ -107,7 +107,7 @@ def search_restaurants(
     query: str | None = None,
     city: str | None = None,
     cuisine: str | None = None,
-    diet: Literal["veg", "jain", "eggetarian", "nonveg"] | None = None,
+    diet: Literal["general", "veg", "jain", "eggetarian", "nonveg"] | None = None,
     max_price: int | None = None,
     min_rating: float | None = None,
     max_eta_mins: int | None = None,
@@ -177,8 +177,8 @@ def get_menu(
     name="add_to_cart",
     description=(
         "Add a dish (e.g. D0001) to the authenticated user's cart. Deterministically enforces "
-        "open restaurant status, user diet (jain/veg/eggetarian/nonveg), allergen exclusions, "
-        "and single-restaurant cart rules in code."
+        "open restaurant status, user diet (general/jain/veg/eggetarian/nonveg), allergen exclusions, "
+        "and single-restaurant cart rules in code unless allow_multi_restaurant=true."
     ),
 )
 def add_to_cart(
@@ -186,6 +186,7 @@ def add_to_cart(
     quantity: int = 1,
     notes: str = "",
     replace_cart: bool = False,
+    allow_multi_restaurant: bool = False,
 ) -> dict[str, Any]:
     return _run_tool(
         lambda db, user: add_to_cart_for_user(
@@ -195,6 +196,7 @@ def add_to_cart(
             quantity=quantity,
             notes=notes,
             replace_cart=replace_cart,
+            allow_multi_restaurant=allow_multi_restaurant,
         )
     )
 
