@@ -851,6 +851,17 @@ export default function HomePage() {
     router.push("/login");
   }
 
+  const rawFirstName = profile?.name?.trim().split(/\s+/)[0] || "";
+  const firstName =
+    rawFirstName && profile?.name?.trim().toLowerCase() !== "twiggy user"
+      ? rawFirstName.charAt(0).toUpperCase() + rawFirstName.slice(1)
+      : "";
+  const heroGreeting = firstName
+    ? profile?.onboarding_completed === false
+      ? `Welcome, ${firstName}!`
+      : `Welcome back, ${firstName}!`
+    : suggestions?.greeting || "What are you craving today?";
+
   return (
     <div className="h-screen flex flex-col bg-gradient-to-br from-[#FFF6EE] via-[#FAF9F6] to-[#F1F8F4] dark:from-[#0E1014] dark:via-[#0F1115] dark:to-[#0D1412] overflow-hidden">
       {/* Header */}
@@ -1079,8 +1090,13 @@ export default function HomePage() {
                 </div>
                 <div className="space-y-1 max-w-md">
                   <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-                    {suggestions?.greeting || "What are you craving today?"}
+                    {heroGreeting}
                   </h2>
+                  {firstName && suggestions?.greeting && (
+                    <p className="text-xs font-medium text-twiggy-600 dark:text-twiggy-400">
+                      {suggestions.greeting}
+                    </p>
+                  )}
                   <p className="text-xs text-zinc-600 dark:text-zinc-400">
                     Ask for cravings in English or Hinglish, tap the mic, or ask what&apos;s gentle for your stomach, gut, bloating, or dizziness.
                   </p>

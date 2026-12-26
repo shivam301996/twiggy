@@ -28,6 +28,11 @@ export function DefaultSettingsModal({
   const [budget, setBudget] = useState<number>(profile.default_budget || 500);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const rawFirstName = profile.name?.trim().split(/\s+/)[0] || "";
+  const firstName =
+    rawFirstName && profile.name?.trim().toLowerCase() !== "twiggy user"
+      ? rawFirstName.charAt(0).toUpperCase() + rawFirstName.slice(1)
+      : "";
 
   function toggleAllergen(a: string) {
     setAllergens((prev) =>
@@ -92,7 +97,7 @@ export function DefaultSettingsModal({
       >
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-1.5 bg-twiggy-50 dark:bg-twiggy-700/20 text-twiggy-600 dark:text-twiggy-500 px-2.5 py-1 rounded-full text-[11px] font-semibold">
-            <Sparkles className="w-3.5 h-3.5" /> First-time setup
+            <Sparkles className="w-3.5 h-3.5" /> {firstName ? `Welcome, ${firstName}! · First-time setup` : "First-time setup"}
           </div>
           <h2 id="default-settings-title" className="text-lg font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <SlidersHorizontal className="w-4 h-4 text-twiggy-500" />

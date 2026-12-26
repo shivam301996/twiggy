@@ -277,7 +277,7 @@ export function HealthFactsPanel({
             <button
               type="button"
               onClick={() => onAskGenie(currentFact.prompt)}
-              className="inline-flex items-center gap-0.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-twiggy-600 dark:hover:text-twiggy-500 transition shrink-0"
+              className="inline-flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-full bg-twiggy-500 hover:bg-twiggy-600 text-white shadow-sm shadow-twiggy-500/25 ring-1 ring-twiggy-500/20 hover:shadow-md hover:shadow-twiggy-500/30 transition shrink-0"
             >
               Ask Genie
               <ArrowUpRight className="w-3.5 h-3.5" />

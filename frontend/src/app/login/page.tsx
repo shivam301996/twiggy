@@ -167,7 +167,7 @@ export default function LoginPage() {
               Twiggy
             </h1>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Powered by <span className="font-bold text-zinc-900 dark:text-zinc-100">Genie</span> — food ordering made simple
+              Powered by <span className="font-bold text-zinc-900 dark:text-zinc-100">Genie</span> — Food Ordering Made Simple
             </p>
           </div>
 
