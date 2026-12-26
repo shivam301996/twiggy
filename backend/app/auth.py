@@ -79,6 +79,7 @@ def build_profile_out(user: User) -> ProfileOut:
         diet=p.diet,  # type: ignore[arg-type]
         allergens=list(p.allergens or []),
         default_budget=p.default_budget,
+        onboarding_completed=bool(getattr(p, "onboarding_completed", False)),
     )
 
 

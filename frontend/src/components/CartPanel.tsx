@@ -1,27 +1,45 @@
 "use client";
 
-import { AlertTriangle, Minus, Plus, ShoppingBag, Trash2, Users } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, CreditCard, History, MapPin, Minus, Plus, ShoppingBag, Trash2, Users } from "lucide-react";
+import { formatEta } from "@/lib/format";
 import type { CartData, OrderData } from "@/lib/types";
 import { OrderTracker } from "./OrderTracker";
 
 export function CartPanel({
   cart,
   activeOrder,
+  recentOrders = [],
   onUpdateQty,
   onClear,
   onCreateGroup,
   onCancelOrder,
+  onProceedToPayment,
+  onReconsider,
+  onDeliverAnywayAndPay,
+  onIncreaseBudget,
+  distanceAcknowledged = false,
+  preparingPayment,
   cancellingOrder,
 }: {
   cart: CartData | null;
   activeOrder: OrderData | null;
+  recentOrders?: OrderData[];
   onUpdateQty: (dishId: string, qty: number) => void;
   onClear: () => void;
   onCreateGroup: (restaurantId: string) => void;
   onCancelOrder: (orderId: string) => void;
+  onProceedToPayment: () => void;
+  onReconsider: (restaurantName: string, distanceKm: number) => void;
+  onDeliverAnywayAndPay?: (restaurantId: string) => void;
+  onIncreaseBudget?: (newBudget: number) => void;
+  distanceAcknowledged?: boolean;
+  preparingPayment?: boolean;
   cancellingOrder: boolean;
 }) {
   const hasItems = Boolean(cart && cart.items.length > 0);
+  const isFar = Boolean(cart?.restaurant && (cart.restaurant.is_far || cart.restaurant.distance_km > 10));
+  const showDistancePrompt = isFar && !distanceAcknowledged;
   const budgetPct =
     cart && cart.default_budget > 0
       ? Math.min(100, Math.round((cart.total / cart.default_budget) * 100))
@@ -51,8 +69,17 @@ export function CartPanel({
             <div className="flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-zinc-900">{cart.restaurant?.name}</p>
-                <p className="text-[11px] text-zinc-500">
-                  ETA ~{cart.estimated_eta_mins} mins · {cart.restaurant?.distance_km} km
+                <p className="text-[11px] text-zinc-500 flex items-center gap-1.5 flex-wrap">
+                  <span>ETA ~{formatEta(cart.estimated_eta_mins)}</span>
+                  <span>·</span>
+                  <span
+                    className={`inline-flex items-center gap-0.5 ${
+                      isFar ? "text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded font-semibold" : ""
+                    }`}
+                  >
+                    <MapPin className={`w-3 h-3 ${isFar ? "text-amber-700" : "text-zinc-400"}`} />
+                    {cart.restaurant?.distance_km} km{isFar ? (distanceAcknowledged ? " · confirmed" : " (>10 km)") : ""}
+                  </span>
                 </p>
               </div>
               {cart.restaurant && (
@@ -100,9 +127,26 @@ export function CartPanel({
             </div>
 
             {/* Budget Meter */}
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-zinc-500">
-                <span>Default budget: ₹{cart.default_budget}</span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-500 gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <span>Budget: ₹{cart.default_budget}</span>
+                  {onIncreaseBudget && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const suggested = Math.min(
+                          50000,
+                          Math.max(cart.default_budget + 500, Math.ceil((cart.total + 100) / 100) * 100)
+                        );
+                        onIncreaseBudget(suggested);
+                      }}
+                      className="text-[10px] font-semibold text-twiggy-600 hover:text-twiggy-700 hover:underline"
+                    >
+                      + Increase
+                    </button>
+                  )}
+                </span>
                 <span className={cart.budget_exceeded ? "text-amber-700 font-semibold" : "text-emerald-700"}>
                   ₹{cart.total} ({budgetPct}%)
                 </span>
@@ -119,7 +163,51 @@ export function CartPanel({
                   style={{ width: `${budgetPct}%` }}
                 />
               </div>
+              {cart.budget_exceeded && onIncreaseBudget && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+                  <span>Over budget by ₹{cart.total - cart.default_budget}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = Math.min(
+                        50000,
+                        Math.max(cart.default_budget + 500, Math.ceil((cart.total + 200) / 100) * 100)
+                      );
+                      onIncreaseBudget(next);
+                    }}
+                    className="font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 px-2 py-0.5 rounded-md shrink-0"
+                  >
+                    Raise to ₹{Math.min(50000, Math.max(cart.default_budget + 500, Math.ceil((cart.total + 200) / 100) * 100))}
+                  </button>
+                </div>
+              )}
             </div>
+
+            {showDistancePrompt && cart.restaurant && (
+              <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 space-y-2">
+                <div className="flex items-start gap-1.5 text-[11px] text-amber-900">
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-700" />
+                  <span>
+                    <strong>Above 10 km ({cart.restaurant.distance_km} km):</strong> Reconsider your choice or
+                    deliver it anyway.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onReconsider(cart.restaurant!.name, cart.restaurant!.distance_km)}
+                  className="text-[11px] font-semibold text-amber-900 bg-white hover:bg-amber-100 border border-amber-400 px-2.5 py-1 rounded-lg transition"
+                >
+                  Reconsider choice
+                </button>
+              </div>
+            )}
+
+            {cart.items.some((i) => i.safe_for_user === false) && (
+              <div className="flex items-start gap-1.5 text-[11px] text-red-800 bg-red-50 border border-red-200 rounded-xl p-2">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-red-600" />
+                <span>Some items in your cart don&apos;t match your current diet or allergen settings. Remove them before checkout.</span>
+              </div>
+            )}
 
             {cart.requires_high_value_ack && (
               <div className="flex items-start gap-1.5 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2">
@@ -142,6 +230,28 @@ export function CartPanel({
                 <span>₹{cart.total}</span>
               </div>
             </div>
+
+            <button
+              type="button"
+              disabled={preparingPayment}
+              onClick={() => {
+                if (showDistancePrompt && onDeliverAnywayAndPay && cart.restaurant) {
+                  onDeliverAnywayAndPay(cart.restaurant.id);
+                } else {
+                  onProceedToPayment();
+                }
+              }}
+              className={`w-full text-white text-xs font-semibold py-2.5 px-4 rounded-xl inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50 ${
+                showDistancePrompt ? "bg-amber-600 hover:bg-amber-700" : "bg-twiggy-500 hover:bg-twiggy-600"
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              {preparingPayment
+                ? "Preparing payment..."
+                : showDistancePrompt
+                ? `Deliver anyway · Payment (₹${cart.total})`
+                : `Proceed to Payment · ₹${cart.total}`}
+            </button>
           </div>
         ) : (
           <div className="text-center py-6 text-xs text-zinc-400">
@@ -159,6 +269,47 @@ export function CartPanel({
               onCancel={onCancelOrder}
               cancelling={cancellingOrder}
             />
+          </div>
+        )}
+
+        {recentOrders.length > 0 && (
+          <div className="pt-2 border-t border-zinc-100 space-y-2">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold uppercase tracking-wide text-zinc-400 inline-flex items-center gap-1">
+                <History className="w-3 h-3" />
+                Order History ({recentOrders.length})
+              </span>
+              <Link href="/orders" className="font-semibold text-twiggy-600 hover:underline">
+                View all →
+              </Link>
+            </div>
+            <div className="space-y-1.5">
+              {recentOrders.slice(0, 3).map((ord) => (
+                <Link
+                  key={ord.order_id}
+                  href="/orders"
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border border-zinc-100 bg-zinc-50/70 hover:bg-zinc-100/70 transition text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-zinc-800 truncate">{ord.restaurant_name}</p>
+                    <p className="text-[10px] text-zinc-500">
+                      {ord.order_id} · ₹{ord.total}
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                      ord.status === "CANCELLED"
+                        ? "bg-red-100 text-red-700"
+                        : ord.status === "DELIVERED"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : "bg-twiggy-100 text-twiggy-700"
+                    }`}
+                  >
+                    {ord.status.replaceAll("_", " ")}
+                  </span>
+                </Link>
+              ))}
+            </div>
           </div>
         )}
       </div>

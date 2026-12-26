@@ -56,6 +56,7 @@ def test_signup_login_logout_and_hashed_token_storage(client, seeded_db):
     assert data["user"]["diet"] == "jain"
     assert data["user"]["allergens"] == ["peanut", "tree_nut"]
     assert data["user"]["city"] == "Mumbai"
+    assert data["user"]["onboarding_completed"] is False
 
     # Raw token must NEVER be stored in DB
     token_row = seeded_db.execute(
@@ -126,17 +127,24 @@ def test_eval_token_contract_all_diets_and_isolation(client, seeded_db):
     patch_res = client.patch(
         "/api/profile",
         headers={"Authorization": f"Bearer {tokens[0]}"},
-        json={"city": "Pune", "default_budget": 900, "allergens": ["soy"]},
+        json={
+            "city": "Pune",
+            "default_budget": 900,
+            "allergens": ["soy"],
+            "onboarding_completed": True,
+        },
     )
     assert patch_res.status_code == 200
     assert patch_res.json()["city"] == "Pune"
     assert patch_res.json()["default_budget"] == 900
     assert patch_res.json()["allergens"] == ["soy"]
+    assert patch_res.json()["onboarding_completed"] is True
 
     p1_after = client.get("/api/profile", headers={"Authorization": f"Bearer {tokens[1]}"}).json()
     assert p1_after["city"] == "Bengaluru"
     assert p1_after["default_budget"] == 500
     assert p1_after["allergens"] == ["peanut", "dairy"]
+    assert p1_after["onboarding_completed"] is False
 
     # Expired token is rejected
     tok_row = seeded_db.execute(

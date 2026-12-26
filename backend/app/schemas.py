@@ -83,6 +83,7 @@ class ProfileOut(BaseModel):
     diet: DietType
     allergens: list[str]
     default_budget: int
+    onboarding_completed: bool = False
 
 
 class ProfileUpdate(BaseModel):
@@ -94,6 +95,7 @@ class ProfileUpdate(BaseModel):
     diet: DietType | None = None
     allergens: list[str] | None = None
     default_budget: int | None = Field(default=None, ge=50, le=50000)
+    onboarding_completed: bool | None = None
 
     @field_validator("allergens")
     @classmethod

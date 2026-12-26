@@ -3,6 +3,9 @@ module.exports = {
   content: ["./src/**/*.{js,ts,jsx,tsx,mdx}"],
   theme: {
     extend: {
+      fontFamily: {
+        brand: ['"Fraunces"', "Georgia", "serif"],
+      },
       colors: {
         twiggy: {
           50: "#FFF5F0",

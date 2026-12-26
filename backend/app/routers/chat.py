@@ -9,7 +9,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.agent import run_genie_turn
 from app.auth import build_profile_out, get_current_user_and_token
-from app.commerce import list_orders_for_user
+from app.commerce import list_recent_orders_summary
 from app.config import settings
 from app.db import get_db
 from app.models import ApiToken, User
@@ -40,7 +40,7 @@ async def chat_stream(
     raw_token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else ""
 
     profile_dict = build_profile_out(user).model_dump()
-    past_orders = list_orders_for_user(db, user, limit=5)
+    past_orders = list_recent_orders_summary(db, user, limit=3)
 
     # Resolve loopback MCP URL cleanly inside container/localhost (avoids hairpin NAT behind TLS proxy)
     import os

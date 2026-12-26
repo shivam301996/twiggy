@@ -7,6 +7,7 @@ import {
   CloudSun,
   History,
   LogOut,
+  MapPin,
   Mic,
   MicOff,
   Send,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   API_BASE,
+  addToCart,
   apiFetch,
   cancelOrder,
   clearCart,
@@ -31,24 +33,32 @@ import {
   getStoredToken,
   getSuggestions,
   placeOrderDirect,
+  previewOrderDirect,
   streamSSEPost,
   updateCartQty,
+  updateProfile,
 } from "@/lib/api";
-import type {
-  CartData,
-  ChatTurn,
-  OrderData,
-  PreviewData,
-  SuggestionsData,
-  ToolTraceEntry,
-  UserProfile,
+import {
+  CITIES,
+  type CartData,
+  type ChatTurn,
+  type DietType,
+  type DishChoice,
+  type OrderData,
+  type PreviewData,
+  type SuggestionsData,
+  type ToolTraceEntry,
+  type UserProfile,
 } from "@/lib/types";
 import { useVoiceOrder } from "@/hooks/useVoiceOrder";
 import { ToolTracePanel } from "@/components/ToolTracePanel";
 import { CartPanel } from "@/components/CartPanel";
+import { CartStepCard } from "@/components/CartStepCard";
+import { DishChoicesCard } from "@/components/DishChoicesCard";
 import { PreviewCard } from "@/components/PreviewCard";
 import { OrderTracker } from "@/components/OrderTracker";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
+import { DefaultSettingsModal } from "@/components/DefaultSettingsModal";
 
 export default function HomePage() {
   const router = useRouter();
@@ -62,11 +72,18 @@ export default function HomePage() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [placingOrder, setPlacingOrder] = useState(false);
+  const [addingDishId, setAddingDishId] = useState<string | null>(null);
+  const [addedDishIds, setAddedDishIds] = useState<Record<string, boolean>>({});
+  const [preparingPayment, setPreparingPayment] = useState(false);
+  const [farAcknowledgedRestIds, setFarAcknowledgedRestIds] = useState<Record<string, boolean>>({});
+  const [editingBudget, setEditingBudget] = useState(false);
+  const [budgetDraft, setBudgetDraft] = useState<string>("");
   const [confirmedPreviews, setConfirmedPreviews] = useState<Record<string, boolean>>({});
   const [cancellingOrder, setCancellingOrder] = useState(false);
   const [groupLink, setGroupLink] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLInputElement>(null);
 
   const sendMessageRef = useRef<(text: string) => void>(() => {});
   const voice = useVoiceOrder((transcript) => {
@@ -103,6 +120,18 @@ export default function HomePage() {
     })();
   }, [router]);
 
+  const upsertOrderHistory = useCallback((order: OrderData) => {
+    setPastOrders((prev) => {
+      const idx = prev.findIndex((o) => o.order_id === order.order_id);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = order;
+        return copy;
+      }
+      return [order, ...prev];
+    });
+  }, []);
+
   // Live SSE order tracking subscription (G3)
   useEffect(() => {
     if (!activeOrder || activeOrder.status === "DELIVERED" || activeOrder.status === "CANCELLED") return;
@@ -115,6 +144,7 @@ export default function HomePage() {
       try {
         const updated = JSON.parse((ev as MessageEvent).data) as OrderData;
         setActiveOrder(updated);
+        upsertOrderHistory(updated);
         setMessages((prev) =>
           prev.map((m) =>
             m.order && m.order.order_id === updated.order_id ? { ...m, order: updated } : m
@@ -129,7 +159,7 @@ export default function HomePage() {
     });
     es.onerror = () => es.close();
     return () => es.close();
-  }, [activeOrder?.order_id, activeOrder?.status]);
+  }, [activeOrder?.order_id, activeOrder?.status, upsertOrderHistory]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -145,6 +175,9 @@ export default function HomePage() {
       const userTurn: ChatTurn = { id: `u_${Date.now()}`, role: "user", content: text };
       const assistantId = `a_${Date.now()}`;
       const historyPayload = messages.map((m) => ({ role: m.role, content: m.content }));
+      let turnCart: CartData | null = null;
+      let turnHasPreview = false;
+      let turnHasOrder = false;
 
       setMessages((prev) => [...prev, userTurn, { id: assistantId, role: "assistant", content: "" }]);
 
@@ -198,23 +231,72 @@ export default function HomePage() {
                   prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + d.text } : m))
                 );
               } else if (eventName === "cart_update") {
-                setCart(data as CartData);
+                const c = data as CartData;
+                turnCart = c;
+                setCart(c);
+              } else if (eventName === "choices") {
+                const d = data as { choices: DishChoice[] };
+                if (d.choices?.length) {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === assistantId ? { ...m, choices: d.choices, step: "choose_dish" } : m
+                    )
+                  );
+                }
+              } else if (eventName === "unavailable") {
+                const d = data as { message?: string; detail?: string | null };
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId
+                      ? {
+                          ...m,
+                          step: "unavailable",
+                          unavailableMessage: d.detail || d.message || "Not available now — try again later.",
+                        }
+                      : m
+                  )
+                );
               } else if (eventName === "preview") {
                 const prevData = data as PreviewData;
+                turnHasPreview = true;
                 setMessages((prev) =>
-                  prev.map((m) => (m.id === assistantId ? { ...m, preview: prevData } : m))
+                  prev.map((m) =>
+                    m.id === assistantId ? { ...m, preview: prevData, step: "payment_preview" } : m
+                  )
                 );
               } else if (eventName === "order_update") {
                 const ord = data as OrderData;
+                turnHasOrder = true;
                 setActiveOrder(ord);
+                upsertOrderHistory(ord);
                 setMessages((prev) =>
-                  prev.map((m) => (m.id === assistantId ? { ...m, order: ord } : m))
+                  prev.map((m) =>
+                    m.id === assistantId ? { ...m, order: ord, step: "order_placed" } : m
+                  )
                 );
                 getCart().then(setCart).catch(() => {});
+                getOrders()
+                  .then((res) => setPastOrders(res.orders || []))
+                  .catch(() => {});
               } else if (eventName === "done") {
-                const d = data as { text: string };
+                const d = data as {
+                  text: string;
+                  step?: ChatTurn["step"];
+                  choices?: DishChoice[];
+                };
+                if (d.step === "cart_ready" && turnCart && !turnHasPreview && !turnHasOrder) {
+                  const snapshot = turnCart;
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === assistantId ? { ...m, cartStep: snapshot, step: "cart_ready" } : m
+                    )
+                  );
+                }
                 if (d.text) voice.speak(d.text);
-                getCart().then(setCart).catch(() => {});
+                // Avoid wasted /api/cart round-trips on casual chat or discovery turns
+                if (d.step === "cart_ready" && !turnCart) {
+                  getCart().then(setCart).catch(() => {});
+                }
               } else if (eventName === "error") {
                 const d = data as { message: string };
                 setMessages((prev) =>
@@ -243,13 +325,120 @@ export default function HomePage() {
 
   sendMessageRef.current = sendMessage;
 
+  async function handleAddChoiceToCart(choice: DishChoice, deliverAnyway = false) {
+    setAddingDishId(choice.dish_id);
+    try {
+      let updated: CartData;
+      try {
+        updated = await addToCart(choice.dish_id, 1, false);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Could not add item to cart";
+        if (msg.toLowerCase().includes("currently has items from")) {
+          const ok = window.confirm(`${msg}\n\nReplace your current cart with ${choice.restaurant_name}?`);
+          if (!ok) return;
+          updated = await addToCart(choice.dish_id, 1, true);
+          setAddedDishIds({});
+        } else {
+          throw err;
+        }
+      }
+
+      setCart(updated);
+      setAddedDishIds((prev) => ({ ...prev, [choice.dish_id]: true }));
+      if (deliverAnyway) {
+        setFarAcknowledgedRestIds((prev) => ({ ...prev, [choice.restaurant_id]: true }));
+      }
+      const isFar = Boolean(choice.is_far || choice.distance_km > 10);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `u_add_${Date.now()}`,
+          role: "user",
+          content: isFar
+            ? `Deliver it anyway — add ${choice.dish_name} from ${choice.restaurant_name}`
+            : `Add ${choice.dish_name} to cart`,
+        },
+        {
+          id: `a_add_${Date.now()}`,
+          role: "assistant",
+          content: isFar
+            ? `Added **${choice.dish_name}** from **${choice.restaurant_name}** (${choice.distance_km} km away — over 10 km) to your cart. Ready to proceed to payment, or would you like to reconsider?`
+            : `Added **${choice.dish_name}** from **${choice.restaurant_name}** to your cart (total ₹${updated.total}). Ready to proceed to payment?`,
+          cartStep: updated,
+          step: "cart_ready",
+        },
+      ]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not add item to cart";
+      const lowMsg = msg.toLowerCase();
+      if (lowMsg.includes("closed") || lowMsg.includes("not found") || lowMsg.includes("unavailable")) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a_unavail_${Date.now()}`,
+            role: "assistant",
+            content: "Not available now — try again later.",
+            step: "unavailable",
+            unavailableMessage: msg,
+          },
+        ]);
+      } else {
+        alert(msg);
+      }
+    } finally {
+      setAddingDishId(null);
+    }
+  }
+
+  async function handleProceedToPayment() {
+    if (preparingPayment) return;
+    setPreparingPayment(true);
+    try {
+      const preview = await previewOrderDirect();
+      const restName = preview.restaurant?.name || "restaurant";
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `u_pay_${Date.now()}`,
+          role: "user",
+          content: "Proceed to payment",
+        },
+        {
+          id: `a_pay_${Date.now()}`,
+          role: "assistant",
+          content: `Here's your final bill from **${restName}** (₹${preview.total}). Review and confirm payment below to place your order.`,
+          preview,
+          step: "payment_preview",
+        },
+      ]);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not prepare payment preview");
+    } finally {
+      setPreparingPayment(false);
+    }
+  }
+
+  function handleReconsiderChoice(restaurantName: string, distanceKm: number) {
+    sendMessage(
+      `${restaurantName} is ${distanceKm} km away (over 10 km). Please show me closer options within 10 km instead.`
+    );
+  }
+
   async function handleConfirmPreview(preview: PreviewData, highValueAck: boolean) {
     setPlacingOrder(true);
     try {
       const order = await placeOrderDirect(preview.confirmation_id, highValueAck);
       setConfirmedPreviews((prev) => ({ ...prev, [preview.confirmation_id]: true }));
+      setAddedDishIds({});
+      setFarAcknowledgedRestIds({});
       setActiveOrder(order);
-      setCart(await getCart());
+      upsertOrderHistory(order);
+      const [freshCart, freshOrders] = await Promise.all([
+        getCart(),
+        getOrders().catch(() => null),
+      ]);
+      setCart(freshCart);
+      if (freshOrders) setPastOrders(freshOrders.orders || []);
       setMessages((prev) => [
         ...prev,
         {
@@ -277,6 +466,7 @@ export default function HomePage() {
 
   async function handleClearCart() {
     setCart(await clearCart());
+    setAddedDishIds({});
   }
 
   async function handleCancelOrder(orderId: string) {
@@ -284,6 +474,7 @@ export default function HomePage() {
     try {
       const updated = await cancelOrder(orderId);
       setActiveOrder(updated);
+      upsertOrderHistory(updated);
     } catch (err) {
       alert(err instanceof Error ? err.message : "Cannot cancel order");
     } finally {
@@ -304,6 +495,53 @@ export default function HomePage() {
     }
   }
 
+  async function handleDietChange(nextDiet: DietType) {
+    if (!profile || nextDiet === profile.diet) return;
+    try {
+      const updated = await updateProfile({ diet: nextDiet });
+      setProfile(updated);
+      const [freshSuggestions, freshCart] = await Promise.all([
+        getSuggestions().catch(() => null),
+        getCart().catch(() => null),
+      ]);
+      if (freshSuggestions) setSuggestions(freshSuggestions);
+      if (freshCart) setCart(freshCart);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not update diet preference");
+    }
+  }
+
+  async function handleBudgetUpdate(nextBudget: number) {
+    if (!profile) return;
+    const clamped = Math.min(50000, Math.max(50, Math.round(nextBudget)));
+    try {
+      const updated = await updateProfile({ default_budget: clamped });
+      setProfile(updated);
+      setEditingBudget(false);
+      const freshCart = await getCart().catch(() => null);
+      if (freshCart) setCart(freshCart);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not update budget");
+    }
+  }
+
+  async function handleDeliverAnywayAndPay(restaurantId: string) {
+    setFarAcknowledgedRestIds((prev) => ({ ...prev, [restaurantId]: true }));
+    await handleProceedToPayment();
+  }
+
+  async function handleCityChange(nextCity: string) {
+    if (!profile || nextCity === profile.city) return;
+    try {
+      const updated = await updateProfile({ city: nextCity });
+      setProfile(updated);
+      const freshSuggestions = await getSuggestions().catch(() => null);
+      if (freshSuggestions) setSuggestions(freshSuggestions);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Could not update city");
+    }
+  }
+
   function handleLogout() {
     clearStoredToken();
     router.push("/login");
@@ -312,28 +550,131 @@ export default function HomePage() {
   return (
     <div className="h-screen flex flex-col bg-[#FAF9F6] overflow-hidden">
       {/* Header */}
-      <header className="h-14 bg-white border-b border-zinc-200 px-4 flex items-center justify-between shrink-0">
+      <header className="min-h-[4rem] py-2 bg-white border-b border-zinc-200 px-4 flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-twiggy-500 flex items-center justify-center text-white font-bold text-sm">
-            T
-          </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-sm text-zinc-900">Twiggy &amp; Genie</span>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="leading-none flex items-baseline gap-1.5">
+                <span className="font-brand italic font-black text-xl sm:text-2xl tracking-[-0.02em] bg-gradient-to-r from-twiggy-700 via-twiggy-500 to-amber-500 bg-clip-text text-transparent pr-0.5">
+                  Genie
+                </span>
+                <span className="text-xs sm:text-sm font-medium text-zinc-500">
+                  by <span className="font-bold text-zinc-900">Twiggy</span>
+                </span>
+              </h1>
               {suggestions && (
                 <span className="hidden md:inline-flex items-center gap-1 text-[11px] bg-amber-50 text-amber-800 px-2 py-0.5 rounded-full">
                   <CloudSun className="w-3 h-3" /> {suggestions.weather.temperature_c}°C · {suggestions.time_period}
                 </span>
               )}
             </div>
+            <p className="inline-flex items-center gap-2 mt-1">
+              <span className="h-[1px] w-4 bg-gradient-to-r from-twiggy-500/70 to-transparent rounded-full" />
+              <span className="font-brand italic font-medium text-xs tracking-[0.04em] bg-gradient-to-r from-twiggy-600 to-amber-600 bg-clip-text text-transparent">
+                Your own food companion
+              </span>
+              <span className="h-[1px] w-4 bg-gradient-to-l from-amber-500/70 to-transparent rounded-full" />
+            </p>
             {profile && (
-              <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 truncate">
+              <div className="flex items-center gap-1.5 text-[10px] text-zinc-500 flex-wrap mt-0.5">
                 <ShieldCheck className="w-3 h-3 text-emerald-600 shrink-0" />
-                <span className="uppercase font-semibold text-emerald-700">{profile.diet}</span>
+                <select
+                  aria-label="Select diet preference"
+                  value={profile.diet}
+                  onChange={(e) => handleDietChange(e.target.value as DietType)}
+                  className={`bg-transparent text-[10px] font-semibold uppercase focus:outline-none cursor-pointer ${
+                    profile.diet === "nonveg"
+                      ? "text-red-700"
+                      : profile.diet === "eggetarian"
+                      ? "text-amber-700"
+                      : "text-emerald-700"
+                  }`}
+                >
+                  <option value="veg" className="text-zinc-900">Veg</option>
+                  <option value="nonveg" className="text-zinc-900">Non-Veg</option>
+                  <option value="jain" className="text-zinc-900">Jain</option>
+                  <option value="eggetarian" className="text-zinc-900">Eggetarian</option>
+                </select>
                 <span>·</span>
-                <span>{profile.city}</span>
+                <label className="inline-flex items-center gap-0.5 text-zinc-700 font-medium">
+                  <MapPin className="w-3 h-3 text-twiggy-500 shrink-0" />
+                  <select
+                    aria-label="Select delivery city"
+                    value={profile.city}
+                    onChange={(e) => handleCityChange(e.target.value)}
+                    className="bg-transparent text-[10px] font-medium text-zinc-700 focus:outline-none cursor-pointer hover:text-twiggy-600"
+                  >
+                    {CITIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </label>
                 <span>·</span>
-                <span>₹{profile.default_budget}</span>
+                <div className="relative inline-flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBudgetDraft(String(profile.default_budget));
+                      setEditingBudget((v) => !v);
+                    }}
+                    title="Click to increase or change your budget"
+                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-zinc-700 hover:text-twiggy-600 cursor-pointer"
+                  >
+                    ₹{profile.default_budget}
+                    <span className="text-twiggy-500 ml-0.5">+</span>
+                  </button>
+                  {editingBudget && (
+                    <div className="fixed left-4 sm:left-44 top-[4.5rem] z-50 w-60 bg-white border border-zinc-200 rounded-2xl shadow-xl p-3 space-y-2.5 text-xs whitespace-normal">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-zinc-900">Adjust budget (₹)</span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingBudget(false)}
+                          className="text-zinc-400 hover:text-zinc-700"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[250, 500, 1000].map((inc) => (
+                          <button
+                            key={inc}
+                            type="button"
+                            onClick={() => handleBudgetUpdate(profile.default_budget + inc)}
+                            className="text-[11px] font-semibold bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 px-2 py-1 rounded-lg"
+                          >
+                            +₹{inc}
+                          </button>
+                        ))}
+                      </div>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const val = Number(budgetDraft);
+                          if (Number.isFinite(val) && val >= 50) {
+                            handleBudgetUpdate(val);
+                          }
+                        }}
+                        className="flex gap-1.5"
+                      >
+                        <input
+                          type="number"
+                          min={50}
+                          max={50000}
+                          value={budgetDraft}
+                          onChange={(e) => setBudgetDraft(e.target.value)}
+                          className="w-full px-2.5 py-1.5 border border-zinc-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+                        />
+                        <button
+                          type="submit"
+                          className="bg-twiggy-500 hover:bg-twiggy-600 text-white font-semibold px-3 py-1.5 rounded-lg text-xs shrink-0"
+                        >
+                          Set
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </div>
                 {profile.allergens.length > 0 && (
                   <>
                     <span>·</span>
@@ -356,8 +697,17 @@ export default function HomePage() {
           >
             {voice.ttsEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
-          <Link href="/orders" className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50" title="Order history">
+          <Link
+            href="/orders"
+            className="relative p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50"
+            title={`Order history (${pastOrders.length})`}
+          >
             <History className="w-4 h-4" />
+            {pastOrders.length > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-twiggy-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {pastOrders.length}
+              </span>
+            )}
           </Link>
           <Link href="/profile" className="p-2 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-50" title="Profile & MCP Token">
             <User className="w-4 h-4" />
@@ -383,10 +733,44 @@ export default function HomePage() {
                     {suggestions?.greeting || "What are you craving today?"}
                   </h2>
                   <p className="text-xs text-zinc-500">
-                    Talk in English or Hinglish (or tap the mic). Every action goes through{" "}
-                    <code className="bg-zinc-100 px-1 rounded">/mcp</code> with deterministic guardrails.
+                    Say hi, chat about your day, or ask for food in English or Hinglish (or tap the mic).
                   </p>
                 </div>
+
+                {profile && (
+                  <div className="flex flex-col items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-zinc-500">
+                      Search only from:
+                    </span>
+                    <div className="inline-flex flex-wrap justify-center gap-1.5" role="group" aria-label="Diet search filter">
+                      {(
+                        [
+                          { value: "veg", label: "Veg", active: "bg-emerald-600 text-white border-emerald-600" },
+                          { value: "nonveg", label: "Non-Veg", active: "bg-red-600 text-white border-red-600" },
+                          { value: "jain", label: "Jain", active: "bg-teal-600 text-white border-teal-600" },
+                          { value: "eggetarian", label: "Eggetarian", active: "bg-amber-600 text-white border-amber-600" },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = profile.diet === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => handleDietChange(opt.value)}
+                            aria-pressed={selected}
+                            className={`text-xs font-semibold px-3.5 py-1.5 rounded-full border transition ${
+                              selected
+                                ? `${opt.active} shadow-sm`
+                                : "bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {pastOrders.length > 0 && (
                   <button
@@ -437,18 +821,87 @@ export default function HomePage() {
                         m.content ? (
                           <MarkdownMessage content={m.content} />
                         ) : sending ? (
-                          <span className="text-zinc-500 italic">Thinking...</span>
+                          <span
+                            className="inline-flex items-center text-xl leading-none select-none animate-yummy-blink"
+                            role="status"
+                            aria-label="Preparing tasty options"
+                          >
+                            😋
+                          </span>
                         ) : null
                       ) : (
                         m.content
                       )}
                     </div>
+                    {m.step === "unavailable" && (
+                      <div className="mt-2 bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-2.5 shadow-sm">
+                        <div className="space-y-0.5">
+                          <p className="text-xs font-bold text-amber-900">
+                            Not available now — try again later
+                          </p>
+                          {m.unavailableMessage && (
+                            <p className="text-[11px] text-amber-800">{m.unavailableMessage}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={sending}
+                            onClick={() =>
+                              sendMessage("Show me popular available options right now")
+                            }
+                            className="bg-twiggy-500 hover:bg-twiggy-600 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition disabled:opacity-50"
+                          >
+                            Order Again
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInput("");
+                              chatInputRef.current?.focus();
+                            }}
+                            className="bg-white hover:bg-zinc-50 border border-zinc-300 text-zinc-700 text-xs font-semibold px-3.5 py-2 rounded-xl transition"
+                          >
+                            Try another dish
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {m.choices && m.choices.length > 0 && (
+                      <DishChoicesCard
+                        choices={m.choices}
+                        addingDishId={addingDishId}
+                        addedDishIds={addedDishIds}
+                        onAddToCart={handleAddChoiceToCart}
+                        onReconsider={handleReconsiderChoice}
+                        disabled={sending || preparingPayment}
+                      />
+                    )}
+                    {m.cartStep && !m.preview && !m.order && (
+                      <CartStepCard
+                        cart={m.cartStep}
+                        loadingPreview={preparingPayment}
+                        distanceAcknowledged={Boolean(
+                          m.cartStep.restaurant?.id && farAcknowledgedRestIds[m.cartStep.restaurant.id]
+                        )}
+                        onProceedToPayment={handleProceedToPayment}
+                        onDeliverAnywayAndPay={handleDeliverAnywayAndPay}
+                        onReconsider={handleReconsiderChoice}
+                        onAddMore={() => setInput("Add one more item or change quantity")}
+                        disabled={sending}
+                      />
+                    )}
                     {m.preview && (
                       <PreviewCard
                         preview={m.preview}
                         placing={placingOrder}
                         confirmed={Boolean(confirmedPreviews[m.preview.confirmation_id])}
+                        initialDistanceAck={Boolean(
+                          m.preview.restaurant?.id && farAcknowledgedRestIds[m.preview.restaurant.id]
+                        )}
                         onConfirm={handleConfirmPreview}
+                        onReconsider={handleReconsiderChoice}
+                        onIncreaseBudget={handleBudgetUpdate}
                         onEdit={() => setInput("Swap the item or make it two")}
                       />
                     )}
@@ -488,6 +941,7 @@ export default function HomePage() {
               </button>
             )}
             <input
+              ref={chatInputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -514,15 +968,36 @@ export default function HomePage() {
             <CartPanel
               cart={cart}
               activeOrder={activeOrder}
+              recentOrders={pastOrders}
               onUpdateQty={handleUpdateQty}
               onClear={handleClearCart}
               onCreateGroup={handleCreateGroup}
               onCancelOrder={handleCancelOrder}
+              onProceedToPayment={handleProceedToPayment}
+              onDeliverAnywayAndPay={handleDeliverAnywayAndPay}
+              onReconsider={handleReconsiderChoice}
+              onIncreaseBudget={handleBudgetUpdate}
+              distanceAcknowledged={Boolean(
+                cart?.restaurant?.id && farAcknowledgedRestIds[cart.restaurant.id]
+              )}
+              preparingPayment={preparingPayment}
               cancellingOrder={cancellingOrder}
             />
           </div>
         </aside>
       </main>
+
+      {/* First-time login default settings modal */}
+      {profile && profile.onboarding_completed === false && (
+        <DefaultSettingsModal
+          profile={profile}
+          onComplete={(updated) => {
+            setProfile(updated);
+            getCart().then(setCart).catch(() => {});
+            getSuggestions().then((s) => s && setSuggestions(s)).catch(() => {});
+          }}
+        />
+      )}
 
       {/* Group Order Link Modal */}
       {groupLink && (

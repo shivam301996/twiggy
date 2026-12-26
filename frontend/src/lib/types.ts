@@ -12,6 +12,7 @@ export interface UserProfile {
   diet: DietType;
   allergens: string[];
   default_budget: number;
+  onboarding_completed?: boolean;
 }
 
 export interface CartItem {
@@ -36,6 +37,9 @@ export interface CartData {
     city: string;
     is_open: boolean;
     distance_km: number;
+    is_far?: boolean;
+    distance_threshold_km?: number;
+    distance_warning?: string | null;
   } | null;
   items: CartItem[];
   subtotal: number;
@@ -61,6 +65,7 @@ export interface PreviewData {
   estimated_eta_mins: number;
   budget_exceeded: boolean;
   requires_high_value_ack: boolean;
+  requires_distance_ack?: boolean;
   warnings: string[];
   prompt_for_user: string;
 }
@@ -98,10 +103,31 @@ export interface ToolTraceEntry {
   error?: { code: string; message: string } | null;
 }
 
+export interface DishChoice {
+  dish_id: string;
+  dish_name: string;
+  price: number;
+  veg_type: string;
+  jain_friendly: boolean;
+  spice_level: number;
+  eta_mins: number;
+  rating: number;
+  restaurant_id: string;
+  restaurant_name: string;
+  cuisine: string;
+  distance_km: number;
+  is_far: boolean;
+  distance_warning?: string | null;
+}
+
 export interface ChatTurn {
   id: string;
   role: "user" | "assistant";
   content: string;
+  choices?: DishChoice[] | null;
+  cartStep?: CartData | null;
+  step?: "choose_dish" | "cart_ready" | "payment_preview" | "order_placed" | "unavailable" | "invalid_prompt" | null;
+  unavailableMessage?: string | null;
   preview?: PreviewData | null;
   order?: OrderData | null;
 }

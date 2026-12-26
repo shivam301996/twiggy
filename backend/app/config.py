@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     token_ttl_hours: int = 24
     confirmation_ttl_seconds: int = 300
     high_value_threshold_inr: int = 2000
+    far_distance_threshold_km: float = 10.0
 
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"

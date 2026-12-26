@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -20,6 +20,14 @@ IS_SQLITE = DATABASE_URL.startswith("sqlite")
 engine_kwargs: dict = {"pool_pre_ping": True}
 if IS_SQLITE:
     engine_kwargs["connect_args"] = {"check_same_thread": False}
+else:
+    # Keep warm TLS connections pooled for remote PostgreSQL (Neon/Supabase)
+    engine_kwargs.update(
+        pool_size=10,
+        max_overflow=20,
+        pool_recycle=180,
+        pool_timeout=15,
+    )
 
 engine = create_engine(DATABASE_URL, **engine_kwargs)
 
@@ -48,3 +56,12 @@ def get_db() -> Generator[Session, None, None]:
 def init_db() -> None:
     from app import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    cols = {c["name"] for c in inspect(engine).get_columns("user_profiles")}
+    if "onboarding_completed" not in cols:
+        default_val = "0" if IS_SQLITE else "FALSE"
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"ALTER TABLE user_profiles ADD COLUMN onboarding_completed BOOLEAN NOT NULL DEFAULT {default_val}"
+                )
+            )

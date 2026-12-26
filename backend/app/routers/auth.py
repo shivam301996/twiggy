@@ -105,19 +105,16 @@ def update_profile(
     if payload.name is not None:
         user.name = payload.name.strip()
     if payload.city is not None:
+        city_changed = payload.city.strip().lower() != (profile.city or "").strip().lower()
         city, default_addr, default_lat, default_lng = resolve_city_location(
             payload.city, payload.address, payload.lat, payload.lng
         )
         profile.city = city
-        if payload.address is not None:
+        if payload.address is not None or city_changed:
             profile.address = default_addr
-        if payload.lat is not None:
+        if payload.lat is not None or city_changed or profile.lat is None:
             profile.lat = default_lat
-        elif profile.lat is None:
-            profile.lat = default_lat
-        if payload.lng is not None:
-            profile.lng = default_lng
-        elif profile.lng is None:
+        if payload.lng is not None or city_changed or profile.lng is None:
             profile.lng = default_lng
     else:
         if payload.address is not None:
@@ -132,6 +129,8 @@ def update_profile(
         profile.allergens = payload.allergens
     if payload.default_budget is not None:
         profile.default_budget = payload.default_budget
+    if payload.onboarding_completed is not None:
+        profile.onboarding_completed = payload.onboarding_completed
 
     db.add(user)
     db.add(profile)

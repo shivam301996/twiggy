@@ -1,6 +1,7 @@
 "use client";
 
 import { CheckCircle2, Clock, CookingPot, Bike, Home, XCircle } from "lucide-react";
+import { formatEta } from "@/lib/format";
 import type { OrderData } from "@/lib/types";
 
 const STEPS = [
@@ -43,7 +44,7 @@ export function OrderTracker({
             </span>
           </div>
           <p className="text-[11px] text-zinc-500 mt-0.5">
-            {order.order_id} · ₹{order.total} · ETA ~{order.delivery_eta_mins}m
+            {order.order_id} · ₹{order.total} · ETA ~{formatEta(order.delivery_eta_mins)}
           </p>
         </div>
         {canCancel && onCancel && (

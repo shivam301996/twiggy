@@ -16,3 +16,18 @@ body {
   background: #d4d4d8;
   border-radius: 9999px;
 }
+
+@keyframes yummy-blink {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.25;
+    transform: scale(0.92);
+  }
+}
+
+.animate-yummy-blink {
+  animation: yummy-blink 0.9s ease-in-out infinite;
+}

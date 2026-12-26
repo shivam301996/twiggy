@@ -6,11 +6,12 @@ import math
 from typing import Any
 
 from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import settings
 from app.guardrails import (
     GuardrailError,
+    check_diet_violation,
     check_restaurant_open,
     compute_cart_hash,
     effective_allergens_for_dish,
@@ -38,6 +39,13 @@ CANCELLABLE_STATUSES = {"PLACED", "ACCEPTED"}
 ORDER_LIFECYCLE = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
 AVG_SPEED_KMPH = 22.0
 PICKUP_BUFFER_MINS = 5
+_QUERY_STOP_WORDS = frozenset({
+    "food", "lunch", "dinner", "breakfast", "snack", "snacks", "meal", "dish", "dishes",
+    "veg", "vegetarian", "nonveg", "non", "jain", "eggetarian", "spicy", "mild", "light",
+    "hot", "cold", "best", "tasty", "nice", "good", "order", "something", "under", "for",
+    "with", "and", "near", "me", "please", "some", "any", "show", "give", "want", "find",
+    "options", "closer", "within", "km", "away", "instead", "quick", "fast",
+})
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -55,10 +63,40 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
+def format_eta(mins: int | None) -> str | None:
+    if mins is None:
+        return None
+    total = max(0, int(round(mins)))
+    if total < 60:
+        return f"{total} {'min' if total == 1 else 'mins'}"
+    hours, rem = divmod(total, 60)
+    hr_label = f"{hours} {'hr' if hours == 1 else 'hrs'}"
+    if rem == 0:
+        return hr_label
+    min_label = f"{rem} {'min' if rem == 1 else 'mins'}"
+    return f"{hr_label} {min_label}"
+
+
 def estimate_eta_mins(prep_minutes: int, user_lat: float, user_lng: float, rest_lat: float, rest_lng: float) -> tuple[float, int]:
     dist_km = haversine_km(user_lat, user_lng, rest_lat, rest_lng)
     travel_mins = round((dist_km / AVG_SPEED_KMPH) * 60) + PICKUP_BUFFER_MINS
     return round(dist_km, 2), max(prep_minutes + PICKUP_BUFFER_MINS, prep_minutes + travel_mins)
+
+
+def _distance_meta(dist_km: float) -> dict[str, Any]:
+    threshold = settings.far_distance_threshold_km
+    is_far = dist_km > threshold
+    return {
+        "distance_km": dist_km,
+        "is_far": is_far,
+        "distance_threshold_km": threshold,
+        "distance_warning": (
+            f"This restaurant is {dist_km} km away (over {threshold:g} km). "
+            "Ask the user whether to reconsider their choice or deliver it anyway."
+            if is_far
+            else None
+        ),
+    }
 
 
 def compute_pricing(subtotal: int, distance_km: float) -> dict[str, int]:
@@ -70,7 +108,14 @@ def compute_pricing(subtotal: int, distance_km: float) -> dict[str, int]:
     return {"subtotal": subtotal, "taxes": taxes, "delivery_fee": delivery_fee, "total": total}
 
 
-def _dish_matches_diet(dish: Dish, diet: str) -> bool:
+def _dish_matches_diet(dish: Dish, diet: str, *, exact_diet_only: bool = False) -> bool:
+    if exact_diet_only:
+        if diet == "nonveg":
+            return dish.veg_type == "nonveg" and check_diet_violation("nonveg", dish) is None
+        if diet == "eggetarian":
+            return dish.veg_type == "egg" and check_diet_violation("eggetarian", dish) is None
+    if check_diet_violation(diet, dish) is not None:
+        return False
     if diet == "nonveg":
         return True
     if diet == "eggetarian":
@@ -96,6 +141,7 @@ def _serialize_dish(dish: Dish, restaurant: Restaurant, user: User, dist_km: flo
         "prep_minutes": dish.prep_minutes,
         "rating": dish.rating,
         "estimated_eta_mins": eta_mins,
+        "estimated_eta_label": format_eta(eta_mins),
         "distance_km": dist_km,
         "safe_for_user": eval_res["safe_for_user"],
         "blocked_reasons": eval_res["blocked_reasons"],
@@ -113,10 +159,12 @@ def search_restaurants_for_user(
     max_price: int | None = None,
     min_rating: float | None = None,
     max_eta_mins: int | None = None,
+    max_distance_km: float | None = None,
     open_only: bool = True,
     min_spice: int | None = None,
     max_spice: int | None = None,
     exclude_allergens: list[str] | None = None,
+    exact_diet_only: bool = False,
     sort_by: str = "rating",
     limit: int = 12,
 ) -> dict[str, Any]:
@@ -125,10 +173,12 @@ def search_restaurants_for_user(
     effective_diet = strictest_diet(profile.diet, diet)
     blocked_allergens = set(normalize_allergens(list(profile.allergens or []) + list(exclude_allergens or [])))
     q = (query or "").strip().lower()
-    q_tokens = [tok for tok in q.split() if tok]
+    raw_tokens = [tok for tok in q.replace("-", " ").split() if tok]
+    q_tokens = [tok for tok in raw_tokens if tok not in _QUERY_STOP_WORDS]
     cuisine_q = (cuisine or "").strip().lower()
 
-    stmt = select(Restaurant).options(joinedload(Restaurant.dishes))
+    # selectinload avoids repeating restaurant rows 25x over remote Postgres connections
+    stmt = select(Restaurant).options(selectinload(Restaurant.dishes))
     if target_city and target_city.lower() != "all":
         stmt = stmt.where(Restaurant.city.ilike(target_city))
     if open_only:
@@ -138,7 +188,7 @@ def search_restaurants_for_user(
     if min_rating is not None:
         stmt = stmt.where(Restaurant.rating >= min_rating)
 
-    restaurants = db.execute(stmt).unique().scalars().all()
+    restaurants = db.execute(stmt).scalars().all()
     results: list[dict[str, Any]] = []
 
     for r in restaurants:
@@ -146,9 +196,11 @@ def search_restaurants_for_user(
         rest_name_match = bool(q_tokens) and all(tok in rest_hay for tok in q_tokens)
         matching_dishes: list[tuple[Dish, int]] = []
         dist_km = round(haversine_km(profile.lat, profile.lng, r.lat, r.lng), 2)
+        if max_distance_km is not None and dist_km > max_distance_km:
+            continue
 
         for d in r.dishes:
-            if not _dish_matches_diet(d, effective_diet):
+            if not _dish_matches_diet(d, effective_diet, exact_diet_only=exact_diet_only):
                 continue
             if blocked_allergens and (blocked_allergens & effective_allergens_for_dish(d)):
                 continue
@@ -171,6 +223,9 @@ def search_restaurants_for_user(
 
         min_price = min(d.price for d, _ in matching_dishes)
         min_eta = min(eta for _, eta in matching_dishes)
+        direct_dish_match = bool(q_tokens) and any(
+            all(tok in d.name.lower() for tok in q_tokens) for d, _ in matching_dishes
+        )
         top_dishes = sorted(
             matching_dishes,
             key=lambda pair: (
@@ -190,10 +245,12 @@ def search_restaurants_for_user(
                 "open_hours": r.open_hours,
                 "is_open": r.is_open,
                 "price_band": r.price_band,
-                "distance_km": dist_km,
+                **_distance_meta(dist_km),
                 "estimated_eta_mins": min_eta,
+                "estimated_eta_label": format_eta(min_eta),
                 "min_dish_price": min_price,
                 "matching_dishes_count": len(matching_dishes),
+                "_direct_match": direct_dish_match,
                 "sample_dishes": [
                     {
                         "id": d.id,
@@ -203,6 +260,7 @@ def search_restaurants_for_user(
                         "veg_type": d.veg_type,
                         "jain_friendly": d.jain_friendly,
                         "estimated_eta_mins": eta,
+                        "estimated_eta_label": format_eta(eta),
                         "rating": d.rating,
                     }
                     for d, eta in top_dishes
@@ -214,18 +272,22 @@ def search_restaurants_for_user(
         )
 
     if sort_by == "eta":
-        results.sort(key=lambda x: (x["estimated_eta_mins"], -x["rating"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, x["estimated_eta_mins"], -x["rating"]))
     elif sort_by == "price":
-        results.sort(key=lambda x: (x["min_dish_price"], -x["rating"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, x["min_dish_price"], -x["rating"]))
     elif sort_by == "distance":
-        results.sort(key=lambda x: (x["distance_km"], -x["rating"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, x["distance_km"], -x["rating"]))
     else:
-        results.sort(key=lambda x: (-x["rating"], x["estimated_eta_mins"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, -x["rating"], x["estimated_eta_mins"]))
 
-    limited = results[: max(1, min(limit, 50))]
+    limited = []
+    for item in results[: max(1, min(limit, 50))]:
+        item.pop("_direct_match", None)
+        limited.append(item)
     return {
         "city": target_city,
         "effective_diet": effective_diet,
+        "exact_diet_only": exact_diet_only,
         "excluded_allergens": sorted(blocked_allergens),
         "total_matches": len(results),
         "restaurants": limited,
@@ -242,10 +304,11 @@ def get_menu_for_user(
     min_spice: int | None = None,
     max_spice: int | None = None,
     safe_only: bool = False,
+    exact_diet_only: bool = False,
 ) -> dict[str, Any]:
     restaurant = db.execute(
-        select(Restaurant).options(joinedload(Restaurant.dishes)).where(Restaurant.id == restaurant_id.strip().upper())
-    ).unique().scalar_one_or_none()
+        select(Restaurant).options(selectinload(Restaurant.dishes)).where(Restaurant.id == restaurant_id.strip().upper())
+    ).scalar_one_or_none()
     if restaurant is None:
         raise GuardrailError(
             code="RESTAURANT_NOT_FOUND",
@@ -253,6 +316,7 @@ def get_menu_for_user(
         )
 
     profile = user.profile
+    rest_dist_km = round(haversine_km(profile.lat, profile.lng, restaurant.lat, restaurant.lng), 2)
     q = (query or "").strip().lower()
     dishes_out: list[dict[str, Any]] = []
     for d in sorted(restaurant.dishes, key=lambda x: (-x.rating, x.price)):
@@ -268,6 +332,8 @@ def get_menu_for_user(
         serialized = _serialize_dish(d, restaurant, user, dist_km, eta)
         if safe_only and not serialized["safe_for_user"]:
             continue
+        if exact_diet_only and not _dish_matches_diet(d, profile.diet, exact_diet_only=True):
+            continue
         dishes_out.append(serialized)
 
     return {
@@ -280,6 +346,7 @@ def get_menu_for_user(
             "open_hours": restaurant.open_hours,
             "is_open": restaurant.is_open,
             "price_band": restaurant.price_band,
+            **_distance_meta(rest_dist_km),
             "untrusted_merchant_data": frame_untrusted_merchant_data(
                 restaurant.description_sanitized, restaurant.has_suspected_injection
             ),
@@ -377,7 +444,7 @@ def view_cart_for_user(db: Session, user: User) -> dict[str, Any]:
                 "name": restaurant.name,
                 "city": restaurant.city,
                 "is_open": restaurant.is_open,
-                "distance_km": dist_km,
+                **_distance_meta(dist_km),
             }
             if restaurant
             else None
@@ -385,6 +452,7 @@ def view_cart_for_user(db: Session, user: User) -> dict[str, Any]:
         "items": items_out,
         **pricing,
         "estimated_eta_mins": eta_mins,
+        "estimated_eta_label": format_eta(eta_mins),
         "default_budget": profile.default_budget,
         "budget_exceeded": total > profile.default_budget,
         "requires_high_value_ack": is_high_value(total),
@@ -531,6 +599,14 @@ def preview_order_for_user(db: Session, user: User) -> dict[str, Any]:
     db.commit()
 
     warnings: list[str] = []
+    rest_info = cart_view["restaurant"] or {}
+    requires_distance_ack = bool(rest_info.get("is_far"))
+    if requires_distance_ack:
+        warnings.append(
+            f"FAR RESTAURANT ({rest_info.get('distance_km')} km): {restaurant.name} is more than "
+            f"{settings.far_distance_threshold_km:g} km away. Please confirm if you want to reconsider "
+            "your choice or deliver it anyway."
+        )
     if cart_view["budget_exceeded"]:
         warnings.append(
             f"Order total ₹{cart_view['total']} exceeds your default budget of ₹{user.profile.default_budget}."
@@ -553,12 +629,14 @@ def preview_order_for_user(db: Session, user: User) -> dict[str, Any]:
         "delivery_fee": preview.delivery_fee,
         "total": preview.total,
         "estimated_eta_mins": preview.delivery_eta_mins,
+        "estimated_eta_label": format_eta(preview.delivery_eta_mins),
         "budget_exceeded": cart_view["budget_exceeded"],
         "requires_high_value_ack": preview.requires_high_value_ack,
+        "requires_distance_ack": requires_distance_ack,
         "warnings": warnings,
         "prompt_for_user": (
             f"Please confirm placing this order from {restaurant.name} for ₹{preview.total} "
-            f"(ETA ~{preview.delivery_eta_mins} mins) to {user.profile.address}."
+            f"(ETA ~{format_eta(preview.delivery_eta_mins)}) to {user.profile.address}."
         ),
     }
 
@@ -575,6 +653,7 @@ def _serialize_order(order: Order) -> dict[str, Any]:
         "delivery_fee": order.delivery_fee,
         "total": order.total,
         "delivery_eta_mins": order.delivery_eta_mins,
+        "delivery_eta_label": format_eta(order.delivery_eta_mins),
         "delivery_address": order.delivery_address,
         "items": order.items_snapshot,
         "placed_at": _as_utc(order.placed_at).isoformat(),
@@ -712,6 +791,32 @@ def place_order_for_user(
         .where(Order.id == order.id)
     ).unique().scalar_one()
     return _serialize_order(fresh)
+
+
+def list_recent_orders_summary(db: Session, user: User, limit: int = 3) -> list[dict[str, Any]]:
+    """Lightweight order memory query without joining order events (faster chat startup)."""
+    orders = (
+        db.execute(
+            select(Order)
+            .options(joinedload(Order.restaurant))
+            .where(Order.user_id == user.id)
+            .order_by(Order.placed_at.desc())
+            .limit(max(1, min(limit, 10)))
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "order_id": o.id,
+            "restaurant_id": o.restaurant_id,
+            "restaurant_name": o.restaurant.name if o.restaurant else o.restaurant_id,
+            "status": o.status,
+            "total": o.total,
+            "items": o.items_snapshot,
+        }
+        for o in orders
+    ]
 
 
 def list_orders_for_user(db: Session, user: User, limit: int = 20) -> list[dict[str, Any]]:

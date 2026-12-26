@@ -71,9 +71,11 @@ def search_restaurants(
     max_price: int | None = Query(default=None, ge=1),
     min_rating: float | None = Query(default=None, ge=0, le=5),
     max_eta_mins: int | None = Query(default=None, ge=1),
+    max_distance_km: float | None = Query(default=None, gt=0),
     open_only: bool = Query(default=True),
     min_spice: int | None = Query(default=None, ge=0, le=5),
     max_spice: int | None = Query(default=None, ge=0, le=5),
+    exact_diet_only: bool = Query(default=False),
     sort_by: str = Query(default="rating"),
     limit: int = Query(default=12, ge=1, le=50),
     user: User = Depends(get_current_user),
@@ -90,9 +92,11 @@ def search_restaurants(
             max_price=max_price,
             min_rating=min_rating,
             max_eta_mins=max_eta_mins,
+            max_distance_km=max_distance_km,
             open_only=open_only,
             min_spice=min_spice,
             max_spice=max_spice,
+            exact_diet_only=exact_diet_only,
             sort_by=sort_by,
             limit=limit,
         )
@@ -108,6 +112,7 @@ def get_menu(
     min_spice: int | None = Query(default=None, ge=0, le=5),
     max_spice: int | None = Query(default=None, ge=0, le=5),
     safe_only: bool = Query(default=False),
+    exact_diet_only: bool = Query(default=False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
@@ -121,6 +126,7 @@ def get_menu(
             min_spice=min_spice,
             max_spice=max_spice,
             safe_only=safe_only,
+            exact_diet_only=exact_diet_only,
         )
     except GuardrailError as err:
         raise _handle_guardrail(err)

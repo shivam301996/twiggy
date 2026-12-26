@@ -1,4 +1,4 @@
-import type { CartData, OrderData, SuggestionsData, UserProfile } from "./types";
+import type { CartData, OrderData, PreviewData, SuggestionsData, UserProfile } from "./types";
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -51,13 +51,21 @@ export const getProfile = () => apiFetch<UserProfile>("/api/profile");
 export const updateProfile = (data: Partial<UserProfile>) =>
   apiFetch<UserProfile>("/api/profile", { method: "PATCH", body: JSON.stringify(data) });
 export const getCart = () => apiFetch<CartData>("/api/cart");
+export const addToCart = (dishId: string, quantity = 1, replaceCart = false) =>
+  apiFetch<CartData>("/api/cart/items", {
+    method: "POST",
+    body: JSON.stringify({ dish_id: dishId, quantity, replace_cart: replaceCart }),
+  });
 export const updateCartQty = (dishId: string, quantity: number) =>
   apiFetch<CartData>(`/api/cart/items/${dishId}`, {
     method: "PATCH",
     body: JSON.stringify({ quantity }),
   });
 export const clearCart = () => apiFetch<CartData>("/api/cart", { method: "DELETE" });
-export const getOrders = () => apiFetch<{ orders: OrderData[] }>("/api/orders");
+export const previewOrderDirect = () =>
+  apiFetch<PreviewData>("/api/orders/preview", { method: "POST" });
+export const getOrders = () =>
+  apiFetch<{ orders: OrderData[] }>("/api/orders", { cache: "no-store" });
 export const placeOrderDirect = (confirmationId: string, highValueConfirmed = false) =>
   apiFetch<OrderData>("/api/orders", {
     method: "POST",
