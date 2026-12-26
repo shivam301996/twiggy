@@ -215,3 +215,47 @@ def test_high_value_2000_gate_and_lifecycle_cancel_rules(client, seeded_db):
     assert advance_order_once(seeded_db, order_row) is True
     assert order_row.status == "DELIVERED"
     assert advance_order_once(seeded_db, order_row) is False
+
+
+def test_fuzzy_search_handles_typos_without_false_positives(client):
+    headers, _ = _eval_headers(client, diet="nonveg", city="all", budget=1000)
+
+    # Misspelled noodle queries must still find noodle dishes
+    noodle_rest_id = None
+    for typo in ("nooodless", "noodls", "noodels", "nodls"):
+        res = client.get("/api/restaurants", params={"q": typo, "city": "all", "limit": 10}, headers=headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["total_matches"] > 0, f"Expected matches for {typo}"
+        dish_names = [d["name"].lower() for r in body["restaurants"] for d in r["sample_dishes"]]
+        assert any("noodles" in name for name in dish_names), (typo, dish_names)
+        if noodle_rest_id is None:
+            noodle_rest_id = body["restaurants"][0]["id"]
+
+    # Other common food typos & cuisine typo
+    for typo, expected_word in (("panner", "paneer"), ("biriyani", "biryani"), ("dosaa", "dosa"), ("chiken biriyani", "chicken biryani")):
+        res = client.get("/api/restaurants", params={"q": typo, "city": "all", "limit": 10}, headers=headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["total_matches"] > 0, f"Expected matches for {typo}"
+        dish_names = [d["name"].lower() for r in body["restaurants"] for d in r["sample_dishes"]]
+        assert any(expected_word in name for name in dish_names), (typo, dish_names)
+
+    cuisine_res = client.get("/api/restaurants", params={"cuisine": "chines", "city": "all"}, headers=headers)
+    assert cuisine_res.status_code == 200
+    assert cuisine_res.json()["total_matches"] > 0
+    assert all(r["cuisine"] == "Chinese" for r in cuisine_res.json()["restaurants"])
+
+    # Menu search endpoint also supports fuzzy matching
+    assert noodle_rest_id is not None
+    menu_res = client.get(f"/api/restaurants/{noodle_rest_id}/menu", params={"q": "nooodless"}, headers=headers)
+    assert menu_res.status_code == 200
+    assert menu_res.json()["total_dishes"] > 0
+    assert any("noodles" in d["name"].lower() for d in menu_res.json()["dishes"])
+
+    # Unrelated foods must still return 0 matches (no false positives)
+    for unavailable in ("burger", "sushi", "pizza", "tacos", "xyzzyx"):
+        res = client.get("/api/restaurants", params={"q": unavailable, "city": "all"}, headers=headers)
+        assert res.status_code == 200
+        assert res.json()["total_matches"] == 0, f"Unexpected match for {unavailable}: {res.json()['restaurants'][:2]}"
+

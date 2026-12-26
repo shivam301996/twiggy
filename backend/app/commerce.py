@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 import math
+import re
 from typing import Any
 
 from sqlalchemy import delete, select, update
@@ -46,6 +48,86 @@ _QUERY_STOP_WORDS = frozenset({
     "with", "and", "near", "me", "please", "some", "any", "show", "give", "want", "find",
     "options", "closer", "within", "km", "away", "instead", "quick", "fast",
 })
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_REPEAT_CHAR_RE = re.compile(r"(.)\1+")
+
+
+def _collapse_repeats(text: str) -> str:
+    return _REPEAT_CHAR_RE.sub(r"\1", text)
+
+
+def _damerau_levenshtein(a: str, b: str) -> int:
+    la, lb = len(a), len(b)
+    dp = [[0] * (lb + 1) for _ in range(la + 1)]
+    for i in range(la + 1):
+        dp[i][0] = i
+    for j in range(lb + 1):
+        dp[0][j] = j
+    for i in range(1, la + 1):
+        for j in range(1, lb + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            dp[i][j] = min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                dp[i][j] = min(dp[i][j], dp[i - 2][j - 2] + 1)
+    return dp[la][lb]
+
+
+def _token_match_score(query_tok: str, candidate_words: list[str], candidate_raw: str) -> float:
+    """Return match confidence in [0.0, 1.0] for one query token against a candidate string.
+
+    Handles exact substrings, repeated letters (e.g. 'nooodless' -> 'noodles'),
+    adjacent transpositions ('noodels'), and small typos ('noodls', 'biriyani', 'chiken')
+    without false positives on unrelated foods (e.g. 'burger', 'sushi', 'pizza').
+    """
+    if not query_tok:
+        return 0.0
+    if query_tok in candidate_raw:
+        return 1.0
+    if len(query_tok) <= 2:
+        return 0.0
+
+    q_col = _collapse_repeats(query_tok)
+    best = 0.0
+    for word in candidate_words:
+        w_col = _collapse_repeats(word)
+        if len(q_col) >= 3 and q_col == w_col:
+            best = max(best, 0.95)
+            continue
+        if len(query_tok) < 4 or len(word) < 4:
+            continue
+        d_raw = _damerau_levenshtein(query_tok, word)
+        if d_raw == 1 and sorted(query_tok) == sorted(word):
+            best = max(best, 0.90)
+            continue
+        d_col = _damerau_levenshtein(q_col, w_col)
+        max_len = max(len(query_tok), len(word))
+        max_col = max(len(q_col), len(w_col))
+        if (max_len >= 5 and d_raw == 1) or (max_col >= 5 and d_col == 1):
+            best = max(best, round(0.86 - 0.04 * (1 / max_col), 3))
+        elif max_col >= 6 and d_col == 2:
+            ratio = SequenceMatcher(None, q_col, w_col).ratio()
+            if ratio >= 0.78:
+                best = max(best, round(0.70 + 0.15 * ratio, 3))
+        elif max_col >= 7:
+            ratio = SequenceMatcher(None, q_col, w_col).ratio()
+            if ratio >= 0.80:
+                best = max(best, round(0.68 + 0.15 * ratio, 3))
+    return best
+
+
+def _query_match_score(tokens: list[str], candidate_text: str) -> float:
+    """Return average token match score in (0, 1] when all tokens match, else 0.0."""
+    if not tokens:
+        return 1.0
+    raw = candidate_text.lower()
+    words = _WORD_RE.findall(raw)
+    total = 0.0
+    for tok in tokens:
+        score = _token_match_score(tok, words, raw)
+        if score <= 0.0:
+            return 0.0
+        total += score
+    return round(total / len(tokens), 4)
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -173,9 +255,9 @@ def search_restaurants_for_user(
     effective_diet = strictest_diet(profile.diet, diet)
     blocked_allergens = set(normalize_allergens(list(profile.allergens or []) + list(exclude_allergens or [])))
     q = (query or "").strip().lower()
-    raw_tokens = [tok for tok in q.replace("-", " ").split() if tok]
+    raw_tokens = _WORD_RE.findall(q)
     q_tokens = [tok for tok in raw_tokens if tok not in _QUERY_STOP_WORDS]
-    cuisine_q = (cuisine or "").strip().lower()
+    cuisine_tokens = _WORD_RE.findall((cuisine or "").strip().lower())
 
     # selectinload avoids repeating restaurant rows 25x over remote Postgres connections
     stmt = select(Restaurant).options(selectinload(Restaurant.dishes))
@@ -183,8 +265,6 @@ def search_restaurants_for_user(
         stmt = stmt.where(Restaurant.city.ilike(target_city))
     if open_only:
         stmt = stmt.where(Restaurant.is_open.is_(True))
-    if cuisine_q:
-        stmt = stmt.where(Restaurant.cuisine.ilike(f"%{cuisine_q}%"))
     if min_rating is not None:
         stmt = stmt.where(Restaurant.rating >= min_rating)
 
@@ -192,9 +272,11 @@ def search_restaurants_for_user(
     results: list[dict[str, Any]] = []
 
     for r in restaurants:
+        if cuisine_tokens and _query_match_score(cuisine_tokens, r.cuisine) <= 0.0:
+            continue
         rest_hay = f"{r.name} {r.cuisine} {r.id}".lower()
-        rest_name_match = bool(q_tokens) and all(tok in rest_hay for tok in q_tokens)
-        matching_dishes: list[tuple[Dish, int]] = []
+        rest_score = _query_match_score(q_tokens, rest_hay) if q_tokens else 1.0
+        matching_dishes: list[tuple[Dish, int, float]] = []
         dist_km = round(haversine_km(profile.lat, profile.lng, r.lat, r.lng), 2)
         if max_distance_km is not None and dist_km > max_distance_km:
             continue
@@ -213,25 +295,24 @@ def search_restaurants_for_user(
             _, eta = estimate_eta_mins(d.prep_minutes, profile.lat, profile.lng, r.lat, r.lng)
             if max_eta_mins is not None and eta > max_eta_mins:
                 continue
-            dish_hay = d.name.lower()
-            if q_tokens and not rest_name_match and not all(tok in dish_hay for tok in q_tokens):
+            dish_score = _query_match_score(q_tokens, d.name) if q_tokens else 1.0
+            if q_tokens and rest_score <= 0.0 and dish_score <= 0.0:
                 continue
-            matching_dishes.append((d, eta))
+            matching_dishes.append((d, eta, dish_score))
 
         if not matching_dishes:
             continue
 
-        min_price = min(d.price for d, _ in matching_dishes)
-        min_eta = min(eta for _, eta in matching_dishes)
-        direct_dish_match = bool(q_tokens) and any(
-            all(tok in d.name.lower() for tok in q_tokens) for d, _ in matching_dishes
-        )
+        min_price = min(d.price for d, _, _ in matching_dishes)
+        min_eta = min(eta for _, eta, _ in matching_dishes)
+        max_dish_score = max(s for _, _, s in matching_dishes)
+        direct_dish_match = bool(q_tokens) and max_dish_score > 0.0
         top_dishes = sorted(
             matching_dishes,
-            key=lambda pair: (
-                0 if (q_tokens and all(tok in pair[0].name.lower() for tok in q_tokens)) else 1,
-                -pair[0].rating,
-                pair[0].price,
+            key=lambda triple: (
+                -triple[2],
+                -triple[0].rating,
+                triple[0].price,
             ),
         )[:3]
 
@@ -251,6 +332,7 @@ def search_restaurants_for_user(
                 "min_dish_price": min_price,
                 "matching_dishes_count": len(matching_dishes),
                 "_direct_match": direct_dish_match,
+                "_match_score": max_dish_score,
                 "sample_dishes": [
                     {
                         "id": d.id,
@@ -263,7 +345,7 @@ def search_restaurants_for_user(
                         "estimated_eta_label": format_eta(eta),
                         "rating": d.rating,
                     }
-                    for d, eta in top_dishes
+                    for d, eta, _ in top_dishes
                 ],
                 "untrusted_merchant_data": frame_untrusted_merchant_data(
                     r.description_sanitized, r.has_suspected_injection
@@ -272,17 +354,18 @@ def search_restaurants_for_user(
         )
 
     if sort_by == "eta":
-        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, x["estimated_eta_mins"], -x["rating"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, -round(x["_match_score"], 2), x["estimated_eta_mins"], -x["rating"]))
     elif sort_by == "price":
-        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, x["min_dish_price"], -x["rating"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, -round(x["_match_score"], 2), x["min_dish_price"], -x["rating"]))
     elif sort_by == "distance":
-        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, x["distance_km"], -x["rating"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, -round(x["_match_score"], 2), x["distance_km"], -x["rating"]))
     else:
-        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, -x["rating"], x["estimated_eta_mins"]))
+        results.sort(key=lambda x: (0 if x["_direct_match"] else 1, -round(x["_match_score"], 2), -x["rating"], x["estimated_eta_mins"]))
 
     limited = []
     for item in results[: max(1, min(limit, 50))]:
         item.pop("_direct_match", None)
+        item.pop("_match_score", None)
         limited.append(item)
     return {
         "city": target_city,
@@ -317,10 +400,11 @@ def get_menu_for_user(
 
     profile = user.profile
     rest_dist_km = round(haversine_km(profile.lat, profile.lng, restaurant.lat, restaurant.lng), 2)
-    q = (query or "").strip().lower()
-    dishes_out: list[dict[str, Any]] = []
+    q_tokens = _WORD_RE.findall((query or "").strip().lower())
+    scored_dishes: list[tuple[float, dict[str, Any]]] = []
     for d in sorted(restaurant.dishes, key=lambda x: (-x.rating, x.price)):
-        if q and q not in d.name.lower():
+        dish_score = _query_match_score(q_tokens, d.name) if q_tokens else 1.0
+        if q_tokens and dish_score <= 0.0:
             continue
         if max_price is not None and d.price > max_price:
             continue
@@ -334,7 +418,10 @@ def get_menu_for_user(
             continue
         if exact_diet_only and not _dish_matches_diet(d, profile.diet, exact_diet_only=True):
             continue
-        dishes_out.append(serialized)
+        scored_dishes.append((dish_score, serialized))
+
+    scored_dishes.sort(key=lambda pair: (-pair[0], -pair[1]["rating"], pair[1]["price"]))
+    dishes_out = [d for _, d in scored_dishes]
 
     return {
         "restaurant": {
