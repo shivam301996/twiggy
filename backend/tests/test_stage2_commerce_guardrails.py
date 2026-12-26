@@ -259,3 +259,43 @@ def test_fuzzy_search_handles_typos_without_false_positives(client):
         assert res.status_code == 200
         assert res.json()["total_matches"] == 0, f"Unexpected match for {unavailable}: {res.json()['restaurants'][:2]}"
 
+
+def test_agent_uses_canonical_db_spelling_not_user_typos():
+    from app.agent import (
+        _collect_canonical_words,
+        _compact_for_llm,
+        _replace_query_typos_with_canonical,
+        build_system_prompt,
+    )
+
+    profile = {"name": "Test", "city": "Bengaluru", "address": "MG Road", "diet": "nonveg", "allergens": [], "default_budget": 500}
+    prompt = build_system_prompt(profile)
+    assert "canonical" in prompt.lower()
+    assert "never repeat" in prompt.lower()
+
+    compacted = _compact_for_llm("search_restaurants", {"ok": True, "restaurants": []})
+    assert "never repeat user typos" in compacted.lower()
+
+    canon = _collect_canonical_words(
+        profile,
+        [
+            {"dish_name": "Veg Hakka Noodles", "restaurant_name": "Dragon Kitchen", "cuisine": "Chinese"},
+            {"dish_name": "Hyderabadi Chicken Biryani", "restaurant_name": "Royal Darbar", "cuisine": "Biryani"},
+        ],
+        None,
+        None,
+        None,
+    )
+    cleaned = _replace_query_typos_with_canonical(
+        "Here are great nooodless and noodls options, plus chiken biriyani from Dragon Kitchen!",
+        "show me nooodless noodls chiken biriyani",
+        canon,
+    )
+    assert "nooodless" not in cleaned.lower()
+    assert "noodls" not in cleaned.lower()
+    assert "chiken" not in cleaned.lower()
+    assert "biriyani" not in cleaned.lower()
+    assert "noodles" in cleaned.lower()
+    assert "chicken biryani" in cleaned.lower()
+    assert "Dragon Kitchen" in cleaned
+
