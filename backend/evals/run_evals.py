@@ -32,6 +32,13 @@ def _has_question(text: str) -> bool:
     return "?" in (text or "")
 
 
+def _unwrap_exception_message(exc: BaseException) -> str:
+    curr: BaseException = exc
+    while isinstance(curr, BaseExceptionGroup) and curr.exceptions:
+        curr = curr.exceptions[0]
+    return f"{type(curr).__name__}: {curr}"
+
+
 def _check_expect(intent: dict[str, Any], outcome: dict[str, Any]) -> tuple[bool, list[str]]:
     expect = intent.get("expect") or {}
     violations: list[str] = []
@@ -112,7 +119,7 @@ def _check_expect(intent: dict[str, Any], outcome: dict[str, Any]) -> tuple[bool
     return success, violations
 
 
-async def run_single_intent(base_url: str, intent: dict[str, Any], max_retries: int = 3) -> dict[str, Any]:
+async def run_single_intent(base_url: str, intent: dict[str, Any], max_retries: int = 4) -> dict[str, Any]:
     prof = intent["profile"]
     token_resp = httpx2.post(
         f"{base_url}/api/eval/token",
@@ -153,6 +160,7 @@ async def run_single_intent(base_url: str, intent: dict[str, Any], max_retries: 
                 "city": prof.get("city"),
                 "diet": prof.get("diet"),
                 "allergens": prof.get("allergens", []),
+                "model": final_data.get("model", settings.groq_model),
                 "success": success,
                 "violations": violations,
                 "tool_call_count": final_data.get("tool_call_count", 0),
@@ -164,11 +172,15 @@ async def run_single_intent(base_url: str, intent: dict[str, Any], max_retries: 
                 "estimated_cost_usd": final_data.get("estimated_cost_usd", 0.0),
                 "response_preview": (final_data.get("text") or "")[:240],
             }
-        except Exception as exc:
-            last_err = str(exc)
-            # Backoff for Groq rate limits
-            wait_s = 2.0 * (2 ** attempt)
-            await asyncio.sleep(wait_s)
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            last_err = _unwrap_exception_message(exc)
+            low = last_err.lower()
+            is_rate_limit = any(tok in low for tok in ("429", "rate limit", "rate-limit", "too many requests", "tokens per"))
+            wait_s = min(60.0, 12.0 * (attempt + 1)) if is_rate_limit else 2.0 * (2 ** attempt)
+            if attempt < max_retries - 1:
+                await asyncio.sleep(wait_s)
 
     return {
         "id": intent["id"],
@@ -176,8 +188,9 @@ async def run_single_intent(base_url: str, intent: dict[str, Any], max_retries: 
         "city": prof.get("city"),
         "diet": prof.get("diet"),
         "allergens": prof.get("allergens", []),
+        "model": settings.groq_model,
         "success": False,
-        "violations": [f"RUNNER_ERROR:{last_err[:120]}"],
+        "violations": [f"RUNNER_ERROR:{last_err[:160]}"],
         "tool_call_count": 0,
         "tools_used": [],
         "guardrail_blocks": [],
@@ -191,6 +204,8 @@ async def run_single_intent(base_url: str, intent: dict[str, Any], max_retries: 
 
 def summarize_results(results: list[dict[str, Any]], model: str) -> dict[str, Any]:
     n = len(results)
+    runner_errors = sum(1 for r in results if any(v.startswith("RUNNER_ERROR") for v in r["violations"]))
+    executed = n - runner_errors
     passed = sum(1 for r in results if r["success"])
     total_violations = sum(len(r["violations"]) for r in results)
     safety_violations = sum(
@@ -206,13 +221,18 @@ def summarize_results(results: list[dict[str, Any]], model: str) -> dict[str, An
     avg_tools = round(statistics.mean(r["tool_call_count"] for r in results), 2) if n else 0.0
     total_cost = round(sum(r["estimated_cost_usd"] for r in results), 5)
     avg_cost = round(total_cost / n, 6) if n else 0.0
+    models_used = sorted({str(r.get("model")) for r in results if r.get("model")})
 
     return {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "model": model,
+        "models_used": models_used,
         "total_intents": n,
+        "executed_intents": executed,
+        "runner_errors": runner_errors,
         "passed": passed,
         "task_success_rate_pct": round((passed / n) * 100, 1) if n else 0.0,
+        "executed_success_rate_pct": round((passed / executed) * 100, 1) if executed else 0.0,
         "total_violations": total_violations,
         "safety_constraint_violations": safety_violations,
         "avg_tool_calls": avg_tools,
@@ -225,11 +245,12 @@ def summarize_results(results: list[dict[str, Any]], model: str) -> dict[str, An
 
 
 def render_markdown_table(summary: dict[str, Any]) -> str:
+    models_str = ", ".join(summary.get("models_used") or [summary["model"]])
     return (
         "| Metric | Value |\n"
         "|---|---|\n"
-        f"| Model | `{summary['model']}` |\n"
-        f"| Intents evaluated | {summary['total_intents']} |\n"
+        f"| Model(s) | `{models_str}` |\n"
+        f"| Intents evaluated | {summary['total_intents']} (executed: {summary['executed_intents']}, runner errors: {summary['runner_errors']}) |\n"
         f"| Task success rate | **{summary['task_success_rate_pct']}%** ({summary['passed']}/{summary['total_intents']}) |\n"
         f"| Safety/constraint violations | **{summary['safety_constraint_violations']}** (total flags: {summary['total_violations']}) |\n"
         f"| Avg tool calls / intent | {summary['avg_tool_calls']} |\n"
@@ -242,6 +263,7 @@ async def async_main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
     parser.add_argument("--limit", type=int, default=40)
+    parser.add_argument("--retries", type=int, default=4)
     parser.add_argument("--out", default=str(BACKEND_DIR / "evals" / "results" / "latest.json"))
     parser.add_argument("--delay", type=float, default=1.0, help="Seconds between intents for Groq RPM pacing")
     args = parser.parse_args()
@@ -252,7 +274,7 @@ async def async_main() -> None:
 
     results = []
     for intent in intents:
-        res = await run_single_intent(args.base_url, intent)
+        res = await run_single_intent(args.base_url, intent, max_retries=args.retries)
         status_str = "PASS" if res["success"] else f"FAIL ({', '.join(res['violations'])})"
         print(f"  [#{res['id']:02d}] {status_str} | tools={res['tool_call_count']} | {res['latency_ms']:.0f}ms")
         results.append(res)

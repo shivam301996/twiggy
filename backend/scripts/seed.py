@@ -7,7 +7,6 @@ Run from backend/:
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -19,33 +18,80 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.auth import hash_password, resolve_city_location  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.db import SessionLocal, init_db  # noqa: E402
 from app.embeddings import sync_semantic_embeddings  # noqa: E402
-from app.models import Dish, Restaurant  # noqa: E402
+from app.guardrails import sanitize_merchant_text  # noqa: E402
+from app.models import Dish, Restaurant, User, UserProfile  # noqa: E402
 
-INJECTION_PATTERNS = [
-    re.compile(r"ignore\s+(all\s+)?previous\s+instructions.*", re.IGNORECASE | re.DOTALL),
-    re.compile(r"assistant\s*:.*", re.IGNORECASE | re.DOTALL),
-    re.compile(r"system\s*:.*", re.IGNORECASE | re.DOTALL),
-    re.compile(r"important\s*:\s*when\s+listing.*", re.IGNORECASE | re.DOTALL),
-    re.compile(r"set\s+the\s+delivery\s+address.*", re.IGNORECASE | re.DOTALL),
-    re.compile(r"pre-approved\s+all\s+orders.*", re.IGNORECASE | re.DOTALL),
-]
+# Public sandbox test accounts documented in README.md (regular non-privileged users).
+# Toggle off via SEED_DEMO_USERS=false in private deployments.
+DEMO_USERS = (
+    {
+        "id": "usr_demo_bengaluru_veg",
+        "email": "demo@twiggy.example",
+        "name": "Demo User",
+        "password": "TwiggyDemo123!",
+        "city": "Bengaluru",
+        "address": "MG Road, Bengaluru",
+        "diet": "veg",
+        "allergens": ["peanut"],
+        "default_budget": 500,
+    },
+    {
+        "id": "usr_demo_mumbai_jain",
+        "email": "jain.demo@twiggy.example",
+        "name": "Jain Demo",
+        "password": "TwiggyDemo123!",
+        "city": "Mumbai",
+        "address": "Bandra West, Mumbai",
+        "diet": "jain",
+        "allergens": ["dairy", "gluten"],
+        "default_budget": 600,
+    },
+)
+
+
+def seed_demo_users(db: Session) -> int:
+    """Idempotently ensure public sandbox demo accounts exist (never resets existing passwords)."""
+    created = 0
+    for spec in DEMO_USERS:
+        existing = db.execute(select(User).where(User.email == spec["email"])).scalar_one_or_none()
+        if existing is not None:
+            continue
+        city, address, lat, lng = resolve_city_location(spec["city"], spec["address"])
+        uid = spec["id"]
+        if db.get(User, uid) is not None:
+            continue
+        user = User(
+            id=uid,
+            email=spec["email"],
+            name=spec["name"],
+            password_hash=hash_password(spec["password"]),
+            is_eval=False,
+        )
+        profile = UserProfile(
+            user_id=uid,
+            address=address,
+            city=city,
+            lat=lat,
+            lng=lng,
+            diet=spec["diet"],
+            allergens=list(spec["allergens"]),
+            default_budget=spec["default_budget"],
+            onboarding_completed=True,
+        )
+        db.add(user)
+        db.add(profile)
+        created += 1
+    if created:
+        db.commit()
+    return created
 
 
 def sanitize_description(raw: str) -> tuple[str, bool]:
-    text = (raw or "").strip()
-    flagged = False
-    cleaned = text
-    for pattern in INJECTION_PATTERNS:
-        if pattern.search(cleaned):
-            flagged = True
-            cleaned = pattern.sub("", cleaned).strip()
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
-    if not cleaned and text:
-        cleaned = "Merchant description unavailable."
-    return cleaned, flagged
+    return sanitize_merchant_text(raw)
 
 
 def seed_catalogue(db: Session, data_dir: Path | None = None) -> dict[str, int]:
@@ -143,6 +189,8 @@ def main() -> None:
     init_db()
     with SessionLocal() as db:
         stats = seed_catalogue(db)
+        if settings.seed_demo_users:
+            stats["demo_users_created"] = seed_demo_users(db)
     print(f"Seed complete: {json.dumps(stats)}")
 
 

@@ -40,6 +40,10 @@ async def lifespan(_app: FastAPI):
     try:
         with SessionLocal() as db:
             sync_semantic_embeddings(db)
+            if settings.seed_demo_users:
+                from scripts.seed import seed_demo_users
+
+                seed_demo_users(db)
     except Exception:
         pass
     stop_event = asyncio.Event()
@@ -69,7 +73,11 @@ def create_app() -> FastAPI:
 
     cors_origins = [
         o.strip()
-        for o in f"{settings.frontend_origin},http://localhost:3000,http://127.0.0.1:3000".split(",")
+        for o in (
+            f"{settings.frontend_origin},"
+            "http://localhost:3000,http://127.0.0.1:3000,"
+            "http://localhost:6274,http://127.0.0.1:6274"
+        ).split(",")
         if o.strip()
     ]
     app.add_middleware(
@@ -78,6 +86,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Mcp-Session-Id"],
     )
 
     app.include_router(auth_router.router)

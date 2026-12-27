@@ -71,12 +71,16 @@ export function useVoiceOrder(onTranscript: (text: string) => void) {
     onTranscriptRef.current = onTranscript;
   }, [onTranscript]);
 
-  const isSupported =
-    typeof window !== "undefined" &&
-    Boolean(
-      (window as unknown as Record<string, unknown>).SpeechRecognition ||
-        (window as unknown as Record<string, unknown>).webkitSpeechRecognition
+  const [isSupported, setIsSupported] = useState(false);
+
+  useEffect(() => {
+    setIsSupported(
+      Boolean(
+        (window as unknown as Record<string, unknown>).SpeechRecognition ||
+          (window as unknown as Record<string, unknown>).webkitSpeechRecognition
+      )
     );
+  }, []);
 
   const stopListening = useCallback(() => {
     const rec = recRef.current;

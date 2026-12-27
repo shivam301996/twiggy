@@ -653,7 +653,7 @@ export default function HomePage() {
         {
           id: `a_pay_${Date.now()}`,
           role: "assistant",
-          content: `Here's your final bill from **${restName}** (₹${preview.total}). Review and confirm payment below to place your order.`,
+          content: `Here's your final bill from **${restName}** (₹${preview.total}, Confirmation ID: \`${preview.confirmation_id}\`). Review and confirm payment below to place your order.`,
           preview,
           step: "payment_preview",
         },

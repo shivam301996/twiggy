@@ -135,6 +135,14 @@ async def test_mcp_full_ordering_flow_and_guardrails(live_mcp_server):
                     "cancel_order",
                 }
                 assert required.issubset(tool_names)
+                for tool in tools_resp.tools:
+                    in_schema = getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", None)
+                    out_schema = getattr(tool, "output_schema", None) or getattr(tool, "outputSchema", None)
+                    assert in_schema and in_schema.get("type") == "object", tool.name
+                    assert out_schema and out_schema.get("type") == "object", tool.name
+                    assert out_schema.get("additionalProperties") is not True, tool.name
+                    props = out_schema.get("properties") or {}
+                    assert "ok" in props and "error" in props, (tool.name, list(props))
 
                 # 1. Search spicy veg peanut-free
                 search_out = parse_tool_result(

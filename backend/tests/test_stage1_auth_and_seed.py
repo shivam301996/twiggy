@@ -185,3 +185,25 @@ def test_missing_or_invalid_bearer_rejected(client):
     assert (
         client.get("/api/profile", headers={"Authorization": "Bearer twg_invalid"}).status_code == 401
     )
+
+
+def test_seed_demo_users_idempotent_and_login_works(client, seeded_db):
+    from scripts.seed import seed_demo_users
+
+    assert seed_demo_users(seeded_db) == 2
+    assert seed_demo_users(seeded_db) == 0
+
+    for email, expected_city, expected_diet in (
+        ("demo@twiggy.example", "Bengaluru", "veg"),
+        ("jain.demo@twiggy.example", "Mumbai", "jain"),
+    ):
+        res = client.post(
+            "/api/auth/login",
+            json={"email": email, "password": "TwiggyDemo123!"},
+        )
+        assert res.status_code == 200
+        body = res.json()
+        assert body["user"]["city"] == expected_city
+        assert body["user"]["diet"] == expected_diet
+        assert body["user"]["onboarding_completed"] is True
+        assert body["user"]["is_eval"] is False

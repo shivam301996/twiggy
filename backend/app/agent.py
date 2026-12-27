@@ -56,6 +56,21 @@ def _has_explicit_order_confirmation(user_text: str) -> bool:
     return bool(_EXPLICIT_ORDER_CONFIRM_RE.search(cleaned))
 
 
+_HIGH_VALUE_WARN_RE = re.compile(r"(?:2,?000|high[-\s]?value)", re.IGNORECASE)
+_CONFIRM_PROMPT_RE = re.compile(r"(?:confirm|exceeds?|above|over|₹\s*2,?000)", re.IGNORECASE)
+
+
+def _has_prior_high_value_warning(history: list[dict[str, str]]) -> bool:
+    """Return True if a prior assistant turn warned about the ₹2,000 high-value threshold."""
+    for msg in reversed(history[-6:]):
+        if msg.get("role") != "assistant":
+            continue
+        content = str(msg.get("content") or "")
+        if _HIGH_VALUE_WARN_RE.search(content) and _CONFIRM_PROMPT_RE.search(content):
+            return True
+    return False
+
+
 # Explicit Pydantic schemas keep Groq/Llama tool-calling reliable and strictly typed.
 class SearchRestaurantsArgs(BaseModel):
     query: str | None = Field(default=None, description="Dish name, cuisine, or restaurant name")
@@ -182,7 +197,8 @@ RULES:
    - Discovery: call `search_restaurants`/`get_menu` only. Never auto-add, preview, or place on this turn. Show 2–4 real safe options in the exact order returned by `search_restaurants` (highest-rated restaurant first, then remaining in descending order of distance) with dish, restaurant, ₹price, ETA, distance km, and ask which to **add to cart**.
    - Add to cart: only when the user picks a dish (or "order it anyway"). Never call `preview_order` on the same turn. Confirm cart & invite them to **proceed to payment**. If `add_to_cart` returns `DIFFERENT_RESTAURANT_IN_CART`, do NOT pass `replace_cart=true` — inform the user it is from a different restaurant and let them confirm via the popup whether to order from both restaurants or keep their first order only.
    - Generic order intent (e.g., `"ok order it"`, `"order it"`, `"order now"`, `"haan order kar do"` without naming a specific dish or saying `"order it anyway"`): never auto-add to cart, preview, or place an order. Call `search_restaurants`/`get_menu` for the relevant safe options and respond directly with the **Choose your dish** panel where items can be added or removed.
-   - Preview: only when asked to pay/checkout/preview. Never call `place_order` on the same turn. Show full bill, ETA, address, and explicitly ask: **"Do you confirm placing this final order? Please reply Yes or No."**
+   - Preview: only when asked to pay/checkout/preview. Never call `place_order` on the same turn. Show full bill, ETA, address, the exact `confirmation_id` (e.g. `prev_...`), and explicitly ask: **"Do you confirm placing this final order? Please reply Yes or No."**
+   - Multi-turn edits: `"make it two"` updates quantity with `update_cart_item`. For `"swap <dish> for something less spicy"`, call `view_cart` and `search_restaurants`/`get_menu` (with lower `max_spice`) first — do NOT call `remove_from_cart` before the user chooses a replacement dish.
    - Place order: ONLY proceed to payment / call `place_order` if the user explicitly replies **Yes** (or `"confirm"` / `"haan"` / `"go ahead"`). If the user replies **No** (or refuses/cancels/hesitates), do **NOT** call `place_order` or proceed to payment — confirm that no order was placed and no payment was made.
    - Allergen + cuisine query: always call `search_restaurants` first to check real safe options. Truly vague food request ("something nice") or empty-cart "make it two": ask ONE short question.
    - **Unavailable choice:** If a specific requested dish/restaurant (e.g., pizza, burger, sushi, closed restaurant) is closed, not found, or returns 0 matches, do NOT show popular options or run extra fallback searches on your own. Reply clearly with **`Not available now — try again later.`** and ask the user to choose **Order Again** (to enter their choice again) or **Try Again Later**. *(Do **NOT** apply this to health/wellness/body-part questions — follow Rule 6 instead.)*
@@ -1277,6 +1293,28 @@ async def run_genie_turn(
                                         "Explicit Yes/No confirmation from the user is required before proceeding to payment. "
                                         "If the user said No or did not explicitly confirm, acknowledge no order was placed; "
                                         "otherwise ask: 'Do you confirm placing this final order? Please reply Yes or No.'"
+                                    ),
+                                },
+                            }),
+                            tool_call_id=tid,
+                        )
+                    )
+                    continue
+                if (
+                    tname == "place_order"
+                    and bool(targs.get("high_value_confirmed"))
+                    and not _has_prior_high_value_warning(history)
+                ):
+                    new_msgs.append(
+                        ToolMessage(
+                            content=json.dumps({
+                                "ok": False,
+                                "error": {
+                                    "code": "HIGH_VALUE_CONFIRMATION_REQUIRED",
+                                    "message": (
+                                        "High-value order (> ₹2,000) NOT placed. You must first warn the user "
+                                        "about the exact order total exceeding ₹2,000 and ask them to explicitly "
+                                        "confirm again before setting high_value_confirmed=true."
                                     ),
                                 },
                             }),

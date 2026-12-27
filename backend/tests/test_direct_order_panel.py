@@ -372,3 +372,112 @@ def test_place_order_requires_explicit_yes_no_confirmation():
     assert asyncio.run(_run_with_llm_attempting_place_order("show desserts")) == []
     # Explicit "yes" allows place_order to proceed
     assert asyncio.run(_run_with_llm_attempting_place_order("yes")) == ["place_order"]
+
+
+def test_place_order_high_value_requires_prior_warning_in_history():
+    from app.agent import _has_prior_high_value_warning
+
+    assert _has_prior_high_value_warning([]) is False
+    assert (
+        _has_prior_high_value_warning(
+            [{"role": "assistant", "content": "Total is ₹450. Do you confirm placing this final order?"}]
+        )
+        is False
+    )
+    assert (
+        _has_prior_high_value_warning(
+            [{"role": "assistant", "content": "This high-value order totals ₹2,450 (exceeds ₹2,000). Please confirm again."}]
+        )
+        is True
+    )
+
+    async def _run_high_value_attempt(history: list[dict[str, str]]) -> list[str]:
+        import json
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from langchain_core.messages import AIMessage
+        from app.agent import run_genie_turn
+
+        called_tools: list[str] = []
+        step = {"n": 0}
+
+        class _FakeLLM:
+            def bind_tools(self, tools):
+                return self
+
+            async def ainvoke(self, messages):
+                step["n"] += 1
+                if step["n"] == 1:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "name": "place_order",
+                                "args": {"confirmation_id": "prev_hv1", "high_value_confirmed": True},
+                                "id": "tc_hv",
+                            }
+                        ],
+                    )
+                return AIMessage(content="Please re-confirm the total above ₹2,000.")
+
+        class _FakeSession:
+            def __init__(self, read, write):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def initialize(self):
+                return None
+
+            async def call_tool(self, name, args):
+                called_tools.append(name)
+                payload = json.dumps({"ok": True, "order_id": "ORD_HV", "status": "PLACED", "total": 2450})
+                return SimpleNamespace(content=[SimpleNamespace(text=payload)], structuredContent=None)
+
+        @asynccontextmanager
+        async def _fake_streamable(*args, **kwargs):
+            yield (object(), object())
+
+        @asynccontextmanager
+        async def _fake_httpx(*args, **kwargs):
+            yield object()
+
+        with (
+            patch("app.agent.settings.groq_api_key", "test-key"),
+            patch("app.agent.ChatGroq", return_value=_FakeLLM()),
+            patch("app.agent.ClientSession", _FakeSession),
+            patch("app.agent.streamable_http_client", _fake_streamable),
+            patch("app.agent.httpx2.AsyncClient", _fake_httpx),
+        ):
+            async for _ in run_genie_turn(
+                bearer_token="tok_test",
+                profile={"name": "Asha", "city": "Bengaluru", "address": "MG Road", "diet": "veg", "allergens": [], "default_budget": 500},
+                history=history,
+                user_message="yes",
+            ):
+                pass
+        return called_tools
+
+    # Without prior > ₹2,000 warning in history, agent code BLOCKS place_order even if LLM sets high_value_confirmed=True
+    assert (
+        asyncio.run(
+            _run_high_value_attempt(
+                [{"role": "assistant", "content": "Total is ₹2,450. Do you confirm?"}]
+            )
+        )
+        == []
+    )
+    # With prior > ₹2,000 warning AND explicit user "yes", place_order is permitted to reach MCP
+    assert (
+        asyncio.run(
+            _run_high_value_attempt(
+                [{"role": "assistant", "content": "High-value order: total ₹2,450 exceeds ₹2,000. Please confirm again."}]
+            )
+        )
+        == ["place_order"]
+    )

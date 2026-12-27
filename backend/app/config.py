@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     secret_key: str = "dev-secret-change-in-production"
     token_ttl_hours: int = 24
     confirmation_ttl_seconds: int = 300
+    seed_demo_users: bool = True
     password_reset_ttl_minutes: int = 15
     password_reset_demo_mode: bool = True
     smtp_host: str = ""
