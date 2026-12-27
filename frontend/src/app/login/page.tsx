@@ -136,6 +136,7 @@ export default function LoginPage() {
   return (
     <div className="relative min-h-screen flex items-center justify-center p-4 pt-16 sm:p-6 bg-gradient-to-br from-twiggy-50 via-[#FAF9F6] to-amber-50/40 dark:from-[#0F1115] dark:via-[#14171D] dark:to-[#1C1613]">
       <div className="fixed top-4 right-4 z-20 flex items-center gap-2">
+        <ThemeToggle />
         <button
           type="button"
           onClick={() => setShowHelp(true)}
@@ -146,7 +147,6 @@ export default function LoginPage() {
           <HelpCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           <span className="hidden sm:inline">Help</span>
         </button>
-        <ThemeToggle />
       </div>
       <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
         {/* Desktop Food Photo Collage */}
