@@ -1,6 +1,20 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
+
+
+PHONE_ALLOWED_RE = re.compile(r"^\+?[0-9\s\-()]+$")
+
+
+def validate_phone(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or not PHONE_ALLOWED_RE.match(cleaned):
+        raise ValueError("Please enter a valid phone number (10–15 digits).")
+    digits = re.sub(r"\D", "", cleaned)
+    if len(digits) < 10 or len(digits) > 15:
+        raise ValueError("Please enter a valid phone number (10–15 digits).")
+    return cleaned
 
 
 DietType = Literal["general", "veg", "jain", "eggetarian", "nonveg"]
@@ -81,6 +95,7 @@ class ProfileOut(BaseModel):
     name: str
     is_eval: bool
     address: str
+    phone: str | None = None
     city: str
     lat: float
     lng: float
@@ -93,6 +108,7 @@ class ProfileOut(BaseModel):
 class ProfileUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     address: str | None = Field(default=None, min_length=2, max_length=255)
+    phone: str | None = Field(default=None, max_length=32)
     city: str | None = Field(default=None, min_length=2, max_length=64)
     lat: float | None = Field(default=None, ge=-90, le=90)
     lng: float | None = Field(default=None, ge=-180, le=180)
@@ -105,6 +121,13 @@ class ProfileUpdate(BaseModel):
     @classmethod
     def _clean_allergens(cls, v: list[str] | None) -> list[str] | None:
         return normalize_allergens(v) if v is not None else None
+
+    @field_validator("phone")
+    @classmethod
+    def _clean_phone(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return validate_phone(v)
 
 
 class SignupRequest(BaseModel):

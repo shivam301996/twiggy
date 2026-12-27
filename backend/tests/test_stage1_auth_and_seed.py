@@ -155,6 +155,31 @@ def test_eval_token_contract_all_diets_and_isolation(client, seeded_db):
     assert client.get("/api/profile", headers={"Authorization": f"Bearer {tokens[0]}"}).status_code == 401
 
 
+def test_profile_phone_update_and_validation(client):
+    res = client.post(
+        "/api/eval/token",
+        json={"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 500},
+    )
+    assert res.status_code == 200
+    token = res.json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Valid phone number persists
+    ok_res = client.patch(
+        "/api/profile",
+        headers=headers,
+        json={"phone": "+91 98765 43210", "address": "42 Indiranagar, Bengaluru"},
+    )
+    assert ok_res.status_code == 200
+    assert ok_res.json()["phone"] == "+91 98765 43210"
+    assert ok_res.json()["address"] == "42 Indiranagar, Bengaluru"
+
+    # Invalid phone numbers rejected
+    for bad in ["12345", "abcde12345", ""]:
+        bad_res = client.patch("/api/profile", headers=headers, json={"phone": bad})
+        assert bad_res.status_code == 422, f"Expected 422 for phone={bad!r}"
+
+
 def test_missing_or_invalid_bearer_rejected(client):
     assert client.get("/api/profile").status_code == 401
     assert (

@@ -20,6 +20,7 @@ export interface UserProfile {
   name: string;
   is_eval: boolean;
   address: string;
+  phone?: string | null;
   city: string;
   lat: number;
   lng: number;

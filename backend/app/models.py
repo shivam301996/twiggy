@@ -55,6 +55,7 @@ class UserProfile(Base):
         String(64), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     address: Mapped[str] = mapped_column(String(255), nullable=False, default="MG Road, Bengaluru")
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     city: Mapped[str] = mapped_column(String(64), nullable=False, default="Bengaluru", index=True)
     lat: Mapped[float] = mapped_column(Float, nullable=False, default=12.96801)
     lng: Mapped[float] = mapped_column(Float, nullable=False, default=77.58710)

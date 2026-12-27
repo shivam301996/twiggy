@@ -15,6 +15,7 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [orders, setOrders] = useState<OrderData[]>([]);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
   const [showFeedback, setShowFeedback] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
 
@@ -32,17 +33,34 @@ export default function ProfilePage() {
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!profile) return;
-    const updated = await updateProfile({
-      name: profile.name,
-      city: profile.city,
-      address: profile.address,
-      diet: profile.diet,
-      allergens: profile.allergens,
-      default_budget: profile.default_budget,
-    });
-    setProfile(updated);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setError("");
+    const trimmedAddress = profile.address.trim();
+    if (trimmedAddress.length < 2) {
+      setError("Please enter your delivery address.");
+      return;
+    }
+    const trimmedPhone = (profile.phone || "").trim();
+    const digits = trimmedPhone.replace(/\D/g, "");
+    if (!/^\+?[0-9\s\-()]+$/.test(trimmedPhone) || digits.length < 10 || digits.length > 15) {
+      setError("Please enter a valid phone number (10–15 digits).");
+      return;
+    }
+    try {
+      const updated = await updateProfile({
+        name: profile.name,
+        city: profile.city,
+        address: trimmedAddress,
+        phone: trimmedPhone,
+        diet: profile.diet,
+        allergens: profile.allergens,
+        default_budget: profile.default_budget,
+      });
+      setProfile(updated);
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save preferences.");
+    }
   }
 
   function toggleAllergen(a: string) {
@@ -131,14 +149,43 @@ export default function ProfilePage() {
             </label>
           </div>
 
-          <label className="block text-xs space-y-1">
-            <span className="text-zinc-500 dark:text-zinc-400 font-medium">Delivery Address</span>
-            <input
-              value={profile.address}
-              onChange={(e) => setProfile({ ...profile, address: e.target.value })}
-              className="w-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 rounded-xl px-3 py-2 text-sm"
-            />
-          </label>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="text-xs space-y-1">
+              <span className="text-zinc-500 dark:text-zinc-400 font-medium">
+                Phone Number <span className="text-red-500">*</span>
+              </span>
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                required
+                maxLength={32}
+                placeholder="e.g. +91 98765 43210"
+                value={profile.phone || ""}
+                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                className="w-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 rounded-xl px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="text-xs space-y-1">
+              <span className="text-zinc-500 dark:text-zinc-400 font-medium">
+                Delivery Address <span className="text-red-500">*</span>
+              </span>
+              <input
+                required
+                minLength={2}
+                maxLength={255}
+                autoComplete="street-address"
+                placeholder="House/flat no., street, landmark"
+                value={profile.address}
+                onChange={(e) => setProfile({ ...profile, address: e.target.value })}
+                className="w-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 rounded-xl px-3 py-2 text-sm"
+              />
+            </label>
+          </div>
+
+          {error && (
+            <p className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">{error}</p>
+          )}
 
           <div className="space-y-1.5">
             <span className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">Forbidden Allergens</span>

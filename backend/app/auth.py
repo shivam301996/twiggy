@@ -75,6 +75,7 @@ def build_profile_out(user: User) -> ProfileOut:
         name=user.name,
         is_eval=user.is_eval,
         address=p.address,
+        phone=getattr(p, "phone", None),
         city=p.city,
         lat=p.lat,
         lng=p.lng,

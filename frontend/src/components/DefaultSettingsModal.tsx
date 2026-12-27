@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { MapPin, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { MapPin, Phone, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { updateProfile } from "@/lib/api";
 import { ALLERGEN_OPTIONS, CITIES, type DietType, type UserProfile } from "@/lib/types";
 
 const BUDGET_PRESETS = [300, 500, 800, 1200] as const;
+const PHONE_ALLOWED_RE = /^\+?[0-9\s\-()]+$/;
 const DIET_OPTIONS: { value: DietType; label: string; activeCls: string }[] = [
   { value: "general", label: "General", activeCls: "bg-sky-50 border-sky-400 text-sky-800 font-semibold" },
   { value: "veg", label: "Veg", activeCls: "bg-emerald-50 border-emerald-400 text-emerald-800 font-semibold" },
@@ -23,6 +24,7 @@ export function DefaultSettingsModal({
 }) {
   const [city, setCity] = useState<string>(profile.city || "Bengaluru");
   const [address, setAddress] = useState<string>("");
+  const [phone, setPhone] = useState<string>(profile.phone || "");
   const [diet, setDiet] = useState<DietType>(profile.diet || "veg");
   const [allergens, setAllergens] = useState<string[]>(profile.allergens || []);
   const [budget, setBudget] = useState<number>(profile.default_budget || 500);
@@ -49,15 +51,22 @@ export function DefaultSettingsModal({
       return;
     }
     const trimmedAddress = address.trim();
-    if (trimmedAddress.length === 1) {
-      setError("Delivery address must be at least 2 characters, or leave it blank.");
+    if (trimmedAddress.length < 2) {
+      setError("Please enter your delivery address.");
+      return;
+    }
+    const trimmedPhone = phone.trim();
+    const phoneDigits = trimmedPhone.replace(/\D/g, "");
+    if (!PHONE_ALLOWED_RE.test(trimmedPhone) || phoneDigits.length < 10 || phoneDigits.length > 15) {
+      setError("Please enter a valid phone number (10–15 digits).");
       return;
     }
     setSaving(true);
     try {
       const updated = await updateProfile({
         city,
-        ...(trimmedAddress ? { address: trimmedAddress } : {}),
+        address: trimmedAddress,
+        phone: trimmedPhone,
         diet,
         allergens,
         default_budget: clampedBudget,
@@ -66,19 +75,6 @@ export function DefaultSettingsModal({
       onComplete(updated);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save preferences.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleSkip() {
-    setError("");
-    setSaving(true);
-    try {
-      const updated = await updateProfile({ onboarding_completed: true });
-      onComplete(updated);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not continue.");
     } finally {
       setSaving(false);
     }
@@ -93,7 +89,7 @@ export function DefaultSettingsModal({
     >
       <form
         onSubmit={handleSave}
-        className="w-full max-w-md my-auto bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-3xl shadow-2xl p-6 sm:p-7 space-y-4"
+        className="w-full max-w-lg my-auto bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-3xl shadow-2xl p-6 sm:p-7 space-y-4"
       >
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-1.5 bg-twiggy-50 dark:bg-twiggy-700/20 text-twiggy-600 dark:text-twiggy-500 px-2.5 py-1 rounded-full text-[11px] font-semibold">
@@ -104,40 +100,73 @@ export function DefaultSettingsModal({
             Set your default preferences
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Tell Genie your diet, delivery address, allergens to hard-block, and usual meal budget. You can change these anytime in Profile.
+            Tell Genie your delivery details, phone number, diet, allergens to block, and usual meal budget. You can change these anytime in Profile.
           </p>
         </div>
 
-        <div className="space-y-2">
-          <label htmlFor="default-city-select" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
-            <MapPin className="w-3.5 h-3.5 text-twiggy-500" />
-            Delivery city
-          </label>
-          <select
-            id="default-city-select"
-            value={city}
-            onChange={(e) => setCity(e.target.value)}
-            className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
-          >
-            {CITIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
+        <div className="flex items-start gap-3 p-3 rounded-2xl bg-gradient-to-r from-twiggy-50/90 via-amber-50/70 to-orange-50/60 dark:from-twiggy-950/30 dark:via-zinc-800/80 dark:to-amber-950/20 border border-twiggy-200/70 dark:border-twiggy-700/40">
+          <div className="w-8 h-8 rounded-xl bg-twiggy-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+            <Sparkles className="w-4 h-4" />
+          </div>
+          <div className="space-y-0.5 text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+            <p className="font-semibold text-zinc-900 dark:text-zinc-100">Meet Genie — your AI food assistant</p>
+            <p>
+              Just tell Genie what you crave in English or Hinglish. It finds safe dishes, respects your diet &amp; budget, blocks allergens, and always asks before placing an order.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-2">
+            <label htmlFor="default-city-select" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-twiggy-500" />
+              Delivery city <span className="text-red-500">*</span>
+            </label>
+            <select
+              id="default-city-select"
+              required
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+            >
+              {CITIES.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="default-phone-input" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+              <Phone className="w-3.5 h-3.5 text-twiggy-500" />
+              Phone number <span className="text-red-500">*</span>
+            </label>
+            <input
+              id="default-phone-input"
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              required
+              maxLength={32}
+              placeholder="e.g. +91 98765 43210"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
+            />
+          </div>
         </div>
 
         <div className="space-y-2">
           <label htmlFor="default-address-input" className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200">
-            Delivery address <span className="font-normal text-zinc-400">(optional)</span>
+            Delivery address <span className="text-red-500">*</span>
           </label>
           <input
             id="default-address-input"
             type="text"
+            required
+            minLength={2}
             maxLength={255}
-            placeholder={
-              city === profile.city && profile.address
-                ? `Leave blank to use ${profile.address}`
-                : `Leave blank for ${city} default address`
-            }
+            autoComplete="street-address"
+            placeholder="House/flat no., street, landmark"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
             className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
@@ -239,19 +268,11 @@ export function DefaultSettingsModal({
           <p className="text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 p-2.5 rounded-xl">{error}</p>
         )}
 
-        <div className="flex items-center gap-2.5 pt-1">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleSkip}
-            className="px-4 py-2.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl transition disabled:opacity-60"
-          >
-            Skip for now
-          </button>
+        <div className="pt-1">
           <button
             type="submit"
             disabled={saving}
-            className="flex-1 bg-twiggy-500 hover:bg-twiggy-600 text-white text-xs font-semibold py-2.5 rounded-xl transition disabled:opacity-60"
+            className="w-full bg-twiggy-500 hover:bg-twiggy-600 text-white text-xs font-semibold py-2.5 rounded-xl transition disabled:opacity-60"
           >
             {saving ? "Saving..." : "Save & Continue"}
           </button>

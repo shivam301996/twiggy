@@ -245,6 +245,8 @@ def update_profile(
             profile.lng = payload.lng
     if payload.diet is not None:
         profile.diet = payload.diet
+    if payload.phone is not None:
+        profile.phone = payload.phone
     if payload.allergens is not None:
         profile.allergens = payload.allergens
     if payload.default_budget is not None:

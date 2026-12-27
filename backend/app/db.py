@@ -74,3 +74,4 @@ def init_db() -> None:
     _ensure_column("orders", "refund_channel", "refund_channel VARCHAR(120)")
     _ensure_column("orders", "refund_status", "refund_status VARCHAR(32)")
     _ensure_column("feedbacks", "order_id", "order_id VARCHAR(64)")
+    _ensure_column("user_profiles", "phone", "phone VARCHAR(32)")
