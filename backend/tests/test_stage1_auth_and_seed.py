@@ -164,18 +164,18 @@ def test_profile_phone_update_and_validation(client):
     token = res.json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    # Valid phone number persists
+    # Valid 10-digit phone number persists
     ok_res = client.patch(
         "/api/profile",
         headers=headers,
-        json={"phone": "+91 98765 43210", "address": "42 Indiranagar, Bengaluru"},
+        json={"phone": "9876543210", "address": "42 Indiranagar, Bengaluru"},
     )
     assert ok_res.status_code == 200
-    assert ok_res.json()["phone"] == "+91 98765 43210"
+    assert ok_res.json()["phone"] == "9876543210"
     assert ok_res.json()["address"] == "42 Indiranagar, Bengaluru"
 
     # Invalid phone numbers rejected
-    for bad in ["12345", "abcde12345", ""]:
+    for bad in ["12345", "98765432101", "+91 98765 43210", "abcde12345", ""]:
         bad_res = client.patch("/api/profile", headers=headers, json={"phone": bad})
         assert bad_res.status_code == 422, f"Expected 422 for phone={bad!r}"
 

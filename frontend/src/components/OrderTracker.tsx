@@ -417,9 +417,8 @@ export function OrderTracker({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 inline-flex items-center gap-1.5">
                   <MessageSquareHeart className="w-4 h-4 text-twiggy-500" />
-                  Rate your delivery &amp; meal
+                  Rate your experience
                 </span>
-                <span className="text-[10px] text-zinc-500 dark:text-zinc-400">Stars or text</span>
               </div>
 
               <div className="flex items-center justify-between gap-2 flex-wrap">

@@ -259,3 +259,116 @@ def test_ok_order_it_without_context_falls_back_to_open_safe_options():
     assert len(choices_ev["choices"]) == 1
     done_ev = next(e["data"] for e in events if e["event"] == "done")
     assert done_ev["step"] == "choose_dish"
+
+
+def test_place_order_requires_explicit_yes_no_confirmation():
+    from app.agent import _has_explicit_order_confirmation
+
+    for yes_msg in (
+        "yes",
+        "Yes, confirm please",
+        "haan",
+        "go ahead",
+        "confirm",
+        "place my order",
+        "proceed to payment",
+        "pay now",
+    ):
+        assert _has_explicit_order_confirmation(yes_msg) is True, f"Expected True for {yes_msg!r}"
+
+    for no_msg in (
+        "",
+        "no",
+        "nope",
+        "nahi",
+        "mat karo",
+        "cancel",
+        "don't place order",
+        "wait let me check",
+        "yes wait no",
+        "should I confirm?",
+        "ok thanks",
+        "show desserts",
+    ):
+        assert _has_explicit_order_confirmation(no_msg) is False, f"Expected False for {no_msg!r}"
+
+    async def _run_with_llm_attempting_place_order(user_msg: str) -> list[str]:
+        import json
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from langchain_core.messages import AIMessage
+        from app.agent import run_genie_turn
+
+        called_tools: list[str] = []
+        step = {"n": 0}
+
+        class _FakeLLM:
+            def bind_tools(self, tools):
+                return self
+
+            async def ainvoke(self, messages):
+                step["n"] += 1
+                if step["n"] == 1:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "name": "place_order",
+                                "args": {"confirmation_id": "prev_123", "payment_method": "UPI"},
+                                "id": "tc_place",
+                            }
+                        ],
+                    )
+                return AIMessage(content="Okay, order was not placed.")
+
+        class _FakeSession:
+            def __init__(self, read, write):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def initialize(self):
+                return None
+
+            async def call_tool(self, name, args):
+                called_tools.append(name)
+                payload = json.dumps({"ok": True, "order_id": "ORD_1", "status": "PLACED", "total": 250})
+                return SimpleNamespace(content=[SimpleNamespace(text=payload)], structuredContent=None)
+
+        @asynccontextmanager
+        async def _fake_streamable(*args, **kwargs):
+            yield (object(), object())
+
+        @asynccontextmanager
+        async def _fake_httpx(*args, **kwargs):
+            yield object()
+
+        with (
+            patch("app.agent.settings.groq_api_key", "test-key"),
+            patch("app.agent.ChatGroq", return_value=_FakeLLM()),
+            patch("app.agent.ClientSession", _FakeSession),
+            patch("app.agent.streamable_http_client", _fake_streamable),
+            patch("app.agent.httpx2.AsyncClient", _fake_httpx),
+        ):
+            async for _ in run_genie_turn(
+                bearer_token="tok_test",
+                profile={"name": "Asha", "city": "Bengaluru", "address": "MG Road", "diet": "veg", "allergens": [], "default_budget": 500},
+                history=[
+                    {"role": "assistant", "content": "Do you confirm placing this final order? Please reply Yes or No."}
+                ],
+                user_message=user_msg,
+            ):
+                pass
+        return called_tools
+
+    # Saying "no" or unrelated text MUST NEVER invoke place_order
+    assert asyncio.run(_run_with_llm_attempting_place_order("no")) == []
+    assert asyncio.run(_run_with_llm_attempting_place_order("nahi cancel")) == []
+    assert asyncio.run(_run_with_llm_attempting_place_order("show desserts")) == []
+    # Explicit "yes" allows place_order to proceed
+    assert asyncio.run(_run_with_llm_attempting_place_order("yes")) == ["place_order"]

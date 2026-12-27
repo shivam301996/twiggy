@@ -69,8 +69,13 @@ _QUERY_STOP_WORDS = frozenset({
     "with", "and", "near", "me", "please", "some", "any", "show", "give", "want", "find",
     "options", "closer", "within", "km", "away", "instead", "quick", "fast",
 })
+_GENERIC_FOOD_NAME_WORDS = frozenset({
+    "sweet", "sweets", "spice", "spicy", "biryani", "dosa", "chaat",
+    "coastal", "masala", "tadka", "healthy", "green", "grill", "tiffin",
+})
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _REPEAT_CHAR_RE = re.compile(r"(.)\1+")
+_GENERIC_FOOD_NAME_WORDS_COLLAPSED = frozenset(_REPEAT_CHAR_RE.sub(r"\1", w) for w in _GENERIC_FOOD_NAME_WORDS)
 _PROPER_CANONICAL_WORDS = frozenset({
     "bengaluru", "chennai", "delhi", "hyderabad", "mumbai", "pune",
     "chinese", "indian", "hyderabadi", "mysore", "chettinad", "schezwan", "hakka",
@@ -570,12 +575,23 @@ def search_restaurants_for_user(
         for r in restaurants:
             if cuisine_tokens and _query_match_score(cuisine_tokens, r.cuisine) <= 0.0:
                 continue
-            rest_hay = f"{r.name} {r.cuisine} {r.id}".lower()
-            rest_score = (
-                (semantic_rest_scores or {}).get(r.id, 0.0)
-                if use_semantic
-                else (_query_match_score(q_tokens, rest_hay) if q_tokens else 1.0)
-            )
+            if use_semantic:
+                rest_score = (semantic_rest_scores or {}).get(r.id, 0.0)
+            elif q_tokens:
+                # Avoid matching unrelated restaurant names (e.g. "Sweet Point 80" for Seafood)
+                # when a query only contains generic food, flavor, or category words.
+                allow_name_match = not all(
+                    t in _GENERIC_FOOD_NAME_WORDS or _collapse_repeats(t) in _GENERIC_FOOD_NAME_WORDS_COLLAPSED
+                    for t in q_tokens
+                )
+                rest_hay = (
+                    f"{r.name} {r.cuisine} {r.id}".lower()
+                    if allow_name_match
+                    else f"{r.cuisine} {r.id}".lower()
+                )
+                rest_score = _query_match_score(q_tokens, rest_hay)
+            else:
+                rest_score = 1.0
             matching_dishes: list[tuple[Dish, int, float]] = []
             dist_km = round(haversine_km(profile.lat, profile.lng, r.lat, r.lng), 2)
             if max_distance_km is not None and dist_km > max_distance_km:

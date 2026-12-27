@@ -103,6 +103,144 @@ def test_semantic_embeddings_seeded_and_hybrid_search(client, seeded_db):
         assert res.json()["total_matches"] == 0, f"Unexpected false positive for {absent!r}"
 
 
+def test_sweet_query_excludes_mismatched_restaurant_names(client, seeded_db):
+    import asyncio
+    import json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    from langchain_core.messages import AIMessage
+    from app.agent import run_genie_turn
+
+    mumbai_nonveg, _ = _eval_headers(client, diet="nonveg", city="Mumbai", budget=1000)
+
+    # Searching "sweet" with exact_diet_only=true must NOT match Seafood restaurant "Sweet Point 80" (Prawn Curry)
+    strict_res = client.get(
+        "/api/restaurants",
+        params={"q": "sweet", "city": "Mumbai", "exact_diet_only": "true"},
+        headers=mumbai_nonveg,
+    )
+    assert strict_res.status_code == 200
+    assert strict_res.json()["total_matches"] == 0
+
+    # Mumbai has no Desserts restaurants — searching "sweet" / "sweeet" must return 0 matches,
+    # NEVER Seafood restaurant "Sweet Point 80" (Prawn Curry).
+    for q in ("sweet", "sweeet"):
+        res = client.get("/api/restaurants", params={"q": q, "city": "Mumbai"}, headers=mumbai_nonveg)
+        assert res.status_code == 200
+        assert res.json()["total_matches"] == 0, f"Unexpected match in Mumbai for {q!r}: {res.json()}"
+
+    # Cities with Desserts (e.g. Delhi / all) must fall back to semantic Desserts only, never Seafood/Chinese/Biryani
+    res_all = client.get("/api/restaurants", params={"q": "sweet", "city": "all"}, headers=mumbai_nonveg)
+    assert res_all.status_code == 200
+    body_all = res_all.json()
+    assert body_all["match_mode"] == "semantic"
+    assert body_all["total_matches"] > 0
+    for r in body_all["restaurants"]:
+        assert r["cuisine"] == "Desserts", f"Unexpected restaurant {r['name']} ({r['cuisine']}) for 'sweet'"
+        for d in r["sample_dishes"]:
+            assert "prawn" not in d["name"].lower()
+
+    # Typo "sweeet" must also never leak Seafood/Prawn Curry
+    res_typo = client.get("/api/restaurants", params={"q": "sweeet", "city": "all"}, headers=mumbai_nonveg)
+    assert res_typo.status_code == 200
+    for r in res_typo.json()["restaurants"]:
+        assert r["cuisine"] == "Desserts"
+        for d in r["sample_dishes"]:
+            assert "prawn" not in d["name"].lower()
+
+    # Searching the explicit restaurant name still works
+    by_name = client.get("/api/restaurants", params={"q": "Sweet Point 80", "city": "Mumbai"}, headers=mumbai_nonveg)
+    assert by_name.status_code == 200
+    assert any(r["id"] == "R080" for r in by_name.json()["restaurants"])
+
+    # Agent must NOT emit contradictory dish choices when its reply says "Not available now"
+    async def _collect():
+        call_idx = {"n": 0}
+
+        class _FakeLLM:
+            def bind_tools(self, tools):
+                return self
+
+            async def ainvoke(self, messages):
+                call_idx["n"] += 1
+                if call_idx["n"] == 1:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[{"name": "search_restaurants", "args": {"query": "sweet"}, "id": "tc_1"}],
+                    )
+                return AIMessage(content="Not available now — try again later. Would you like to Order Again or Try Again Later?")
+
+        class _FakeSession:
+            def __init__(self, read, write):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def initialize(self):
+                return None
+
+            async def call_tool(self, name, args):
+                payload = json.dumps({
+                    "ok": True,
+                    "total_matches": 1,
+                    "restaurants": [{
+                        "id": "R080",
+                        "name": "Sweet Point 80",
+                        "city": "Mumbai",
+                        "cuisine": "Seafood",
+                        "rating": 4.9,
+                        "distance_km": 4.97,
+                        "estimated_eta_mins": 34,
+                        "estimated_eta_label": "~34 mins",
+                        "sample_dishes": [{
+                            "id": "D1981",
+                            "name": "Prawn Curry (Regular)",
+                            "price": 706,
+                            "spice_level": 4,
+                            "veg_type": "nonveg",
+                            "rating": 4.8,
+                        }],
+                    }],
+                })
+                return SimpleNamespace(content=[SimpleNamespace(text=payload)], structuredContent=None)
+
+        @asynccontextmanager
+        async def _fake_streamable(*args, **kwargs):
+            yield (object(), object())
+
+        @asynccontextmanager
+        async def _fake_httpx(*args, **kwargs):
+            yield object()
+
+        events = []
+        with (
+            patch("app.agent.settings.groq_api_key", "test-key"),
+            patch("app.agent.ChatGroq", return_value=_FakeLLM()),
+            patch("app.agent.ClientSession", _FakeSession),
+            patch("app.agent.streamable_http_client", _fake_streamable),
+            patch("app.agent.httpx2.AsyncClient", _fake_httpx),
+        ):
+            async for ev in run_genie_turn(
+                bearer_token="tok_test",
+                profile={"name": "Shivam", "city": "Mumbai", "address": "Bandra West", "diet": "nonveg", "allergens": [], "default_budget": 1000},
+                history=[],
+                user_message="sweet",
+            ):
+                events.append(ev)
+        return events
+
+    events = asyncio.run(_collect())
+    assert not any(e["event"] == "choices" for e in events)
+    assert any(e["event"] == "unavailable" for e in events)
+    done = next(e["data"] for e in events if e["event"] == "done")
+    assert done["step"] == "unavailable"
+
+
 def test_menu_semantic_fallback(client, seeded_db):
     headers, _ = _eval_headers(client, diet="nonveg", city="all", budget=1000)
     # Find a Desserts restaurant to test semantic dish query ("mithai") on /menu

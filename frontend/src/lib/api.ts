@@ -158,6 +158,27 @@ export const getMySupportEmails = () =>
   apiFetch<{ items: SupportEmailItem[] }>("/api/support/emails", { cache: "no-store" });
 
 const GUEST_SUPPORT_KEY = "twiggy_guest_support_session";
+const PRESERVE_CART_ONCE_KEY = "twiggy_preserve_cart_once";
+
+export function markPreserveCartOnce(): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(PRESERVE_CART_ONCE_KEY, "1");
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function consumePreserveCartOnce(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const preserved = sessionStorage.getItem(PRESERVE_CART_ONCE_KEY) === "1";
+    if (preserved) sessionStorage.removeItem(PRESERVE_CART_ONCE_KEY);
+    return preserved;
+  } catch {
+    return false;
+  }
+}
 
 function readGuestSupportSession(): string | null {
   if (typeof window === "undefined") return null;

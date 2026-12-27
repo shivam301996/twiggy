@@ -223,9 +223,6 @@ export function HealthFactsPanel({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <span className="text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums mr-1">
-            {index + 1}/{HEALTH_FACTS.length}
-          </span>
           <button
             type="button"
             onClick={handlePrev}

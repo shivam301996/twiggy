@@ -6,7 +6,7 @@ import { updateProfile } from "@/lib/api";
 import { ALLERGEN_OPTIONS, CITIES, type DietType, type UserProfile } from "@/lib/types";
 
 const BUDGET_PRESETS = [300, 500, 800, 1200] as const;
-const PHONE_ALLOWED_RE = /^\+?[0-9\s\-()]+$/;
+const PHONE_RE = /^\d{10}$/;
 const DIET_OPTIONS: { value: DietType; label: string; activeCls: string }[] = [
   { value: "general", label: "General", activeCls: "bg-sky-50 border-sky-400 text-sky-800 font-semibold" },
   { value: "veg", label: "Veg", activeCls: "bg-emerald-50 border-emerald-400 text-emerald-800 font-semibold" },
@@ -56,9 +56,8 @@ export function DefaultSettingsModal({
       return;
     }
     const trimmedPhone = phone.trim();
-    const phoneDigits = trimmedPhone.replace(/\D/g, "");
-    if (!PHONE_ALLOWED_RE.test(trimmedPhone) || phoneDigits.length < 10 || phoneDigits.length > 15) {
-      setError("Please enter a valid phone number (10–15 digits).");
+    if (!PHONE_RE.test(trimmedPhone)) {
+      setError("Please enter a valid 10-digit phone number.");
       return;
     }
     setSaving(true);
@@ -104,18 +103,6 @@ export function DefaultSettingsModal({
           </p>
         </div>
 
-        <div className="flex items-start gap-3 p-3 rounded-2xl bg-gradient-to-r from-twiggy-50/90 via-amber-50/70 to-orange-50/60 dark:from-twiggy-950/30 dark:via-zinc-800/80 dark:to-amber-950/20 border border-twiggy-200/70 dark:border-twiggy-700/40">
-          <div className="w-8 h-8 rounded-xl bg-twiggy-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <div className="space-y-0.5 text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">
-            <p className="font-semibold text-zinc-900 dark:text-zinc-100">Meet Genie — your AI food assistant</p>
-            <p>
-              Just tell Genie what you crave in English or Hinglish. It finds safe dishes, respects your diet &amp; budget, blocks allergens, and always asks before placing an order.
-            </p>
-          </div>
-        </div>
-
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-2">
             <label htmlFor="default-city-select" className="text-xs font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
@@ -143,13 +130,14 @@ export function DefaultSettingsModal({
             <input
               id="default-phone-input"
               type="tel"
-              inputMode="tel"
-              autoComplete="tel"
+              inputMode="numeric"
+              autoComplete="tel-national"
               required
-              maxLength={32}
-              placeholder="e.g. +91 98765 43210"
+              maxLength={10}
+              pattern="[0-9]{10}"
+              placeholder="e.g. 9876543210"
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
               className="w-full px-3.5 py-2 text-xs border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
             />
           </div>

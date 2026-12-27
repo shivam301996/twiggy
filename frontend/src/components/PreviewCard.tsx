@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
@@ -55,6 +55,20 @@ export function PreviewCard({
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | null>(null);
   const [upiId, setUpiId] = useState("");
   const [selectedBank, setSelectedBank] = useState(BANKS[0]);
+  const [showFinalConfirm, setShowFinalConfirm] = useState(false);
+  const [declinedConfirm, setDeclinedConfirm] = useState(false);
+
+  useEffect(() => {
+    if (!showFinalConfirm) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setShowFinalConfirm(false);
+        setDeclinedConfirm(true);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showFinalConfirm]);
 
   const needsAck = preview.requires_high_value_ack;
   const isFar = Boolean(
@@ -250,7 +264,10 @@ export function PreviewCard({
                     role="radio"
                     aria-checked={isSelected}
                     disabled={placing}
-                    onClick={() => setSelectedMethod(opt.id)}
+                    onClick={() => {
+                      setSelectedMethod(opt.id);
+                      setDeclinedConfirm(false);
+                    }}
                     className={`relative text-left p-2.5 rounded-xl border transition flex items-start gap-2 disabled:opacity-50 ${
                       isSelected
                         ? "border-twiggy-500 bg-twiggy-50 dark:bg-twiggy-700/20 ring-2 ring-twiggy-500/20"
@@ -338,12 +355,22 @@ export function PreviewCard({
             )}
           </div>
 
+          {declinedConfirm && (
+            <div className="flex items-start gap-1.5 text-[11px] text-zinc-700 dark:text-zinc-300 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-xl p-2.5">
+              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-zinc-500 dark:text-zinc-400" />
+              <span>Order not placed — no payment was processed. You can edit your order or try again whenever you&apos;re ready.</span>
+            </div>
+          )}
+
           <div className="flex items-center gap-2 flex-wrap">
             {selectedMethod ? (
               <button
                 type="button"
                 disabled={placing || blockedByAck}
-                onClick={() => onConfirm(preview, needsAck ? highValueAck : false, selectedMethod)}
+                onClick={() => {
+                  setDeclinedConfirm(false);
+                  setShowFinalConfirm(true);
+                }}
                 className={`flex-1 min-w-[180px] text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition disabled:opacity-50 ${
                   askDistanceHere ? "bg-amber-600 hover:bg-amber-700" : "bg-twiggy-500 hover:bg-twiggy-600"
                 }`}
@@ -382,6 +409,114 @@ export function PreviewCard({
               Edit
             </button>
           </div>
+
+          {/* Mandatory Final Order Confirmation Modal (Yes / No) */}
+          {showFinalConfirm && selectedMethod && (
+            <div
+              className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={`final-confirm-title-${preview.confirmation_id}`}
+              onClick={() => {
+                setShowFinalConfirm(false);
+                setDeclinedConfirm(true);
+              }}
+            >
+              <div
+                className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-2xl p-5 shadow-2xl space-y-4"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-twiggy-50 dark:bg-orange-950/50 border border-orange-200/70 dark:border-orange-500/30 text-twiggy-600 dark:text-twiggy-500 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <h3
+                      id={`final-confirm-title-${preview.confirmation_id}`}
+                      className="text-sm font-bold text-zinc-900 dark:text-zinc-100"
+                    >
+                      Confirm Final Order?
+                    </h3>
+                    <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                      {selectedMethod === "COD"
+                        ? "Do you want to confirm and place this final order with Cash on Delivery?"
+                        : `Do you want to confirm this final order and proceed to payment via ${activeOption?.label}?`}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-zinc-50 dark:bg-zinc-800/70 border border-zinc-200 dark:border-zinc-700 rounded-xl p-3 space-y-1.5 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-zinc-500 dark:text-zinc-400">Restaurant</span>
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-100 text-right truncate">
+                      {restHeader}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-zinc-500 dark:text-zinc-400">Items</span>
+                    <span className="text-zinc-800 dark:text-zinc-200 text-right">
+                      {preview.items.reduce((sum, i) => sum + i.quantity, 0)} item
+                      {preview.items.reduce((sum, i) => sum + i.quantity, 0) === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-zinc-500 dark:text-zinc-400">Payment Method</span>
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                      {activeOption?.label}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-zinc-500 dark:text-zinc-400">Deliver To</span>
+                    <span className="text-zinc-800 dark:text-zinc-200 text-right truncate max-w-[220px]">
+                      {preview.delivery_address}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2 pt-1.5 border-t border-zinc-200 dark:border-zinc-700 text-sm font-bold text-zinc-900 dark:text-zinc-100">
+                    <span>Total Amount</span>
+                    <span>₹{preview.total}</span>
+                  </div>
+                </div>
+
+                {(needsAck || isFar) && (
+                  <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 rounded-xl p-2.5 space-y-1 text-[11px] text-amber-900 dark:text-amber-200">
+                    {needsAck && (
+                      <p>• High-value order: exceeds ₹2,000 (exact total ₹{preview.total}).</p>
+                    )}
+                    {isFar && preview.restaurant && (
+                      <p>• Distance alert: {preview.restaurant.distance_km} km away (&gt; 10 km).</p>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2.5 justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowFinalConfirm(false);
+                      setDeclinedConfirm(true);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 transition"
+                  >
+                    No
+                  </button>
+                  <button
+                    type="button"
+                    disabled={placing}
+                    onClick={() => {
+                      setShowFinalConfirm(false);
+                      setDeclinedConfirm(false);
+                      onConfirm(preview, needsAck ? highValueAck : false, selectedMethod);
+                    }}
+                    className={`px-5 py-2 rounded-xl text-white text-xs font-semibold transition disabled:opacity-50 ${
+                      askDistanceHere ? "bg-amber-600 hover:bg-amber-700" : "bg-twiggy-500 hover:bg-twiggy-600"
+                    }`}
+                  >
+                    {selectedMethod === "COD" ? "Yes, place order" : "Yes, proceed to payment"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

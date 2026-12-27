@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Plus, Users, CheckCircle2 } from "lucide-react";
-import { API_BASE, apiFetch, getStoredToken } from "@/lib/api";
+import { API_BASE, apiFetch, getStoredToken, markPreserveCartOnce } from "@/lib/api";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 interface GroupItem {
@@ -102,7 +102,13 @@ export default function GroupOrderPage() {
     <div className="min-h-screen bg-[#FAF9F6] dark:bg-[#0F1115] p-4 sm:p-8">
       <div className="max-w-3xl mx-auto space-y-5">
         <div className="flex items-center justify-between gap-2">
-          <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white">
+          <Link
+            href="/"
+            onClick={() => {
+              if (mergeMsg) markPreserveCartOnce();
+            }}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white"
+          >
             <ArrowLeft className="w-3.5 h-3.5" /> Back to Genie
           </Link>
           <ThemeToggle />
@@ -134,7 +140,13 @@ export default function GroupOrderPage() {
           <div className="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs p-3 rounded-xl flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{mergeMsg}</span>
-            <button onClick={() => router.push("/")} className="ml-auto font-bold underline">
+            <button
+              onClick={() => {
+                markPreserveCartOnce();
+                router.push("/");
+              }}
+              className="ml-auto font-bold underline"
+            >
               Go to Cart
             </button>
           </div>

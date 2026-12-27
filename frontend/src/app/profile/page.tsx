@@ -40,9 +40,8 @@ export default function ProfilePage() {
       return;
     }
     const trimmedPhone = (profile.phone || "").trim();
-    const digits = trimmedPhone.replace(/\D/g, "");
-    if (!/^\+?[0-9\s\-()]+$/.test(trimmedPhone) || digits.length < 10 || digits.length > 15) {
-      setError("Please enter a valid phone number (10–15 digits).");
+    if (!/^\d{10}$/.test(trimmedPhone)) {
+      setError("Please enter a valid 10-digit phone number.");
       return;
     }
     try {
@@ -156,13 +155,16 @@ export default function ProfilePage() {
               </span>
               <input
                 type="tel"
-                inputMode="tel"
-                autoComplete="tel"
+                inputMode="numeric"
+                autoComplete="tel-national"
                 required
-                maxLength={32}
-                placeholder="e.g. +91 98765 43210"
+                maxLength={10}
+                pattern="[0-9]{10}"
+                placeholder="e.g. 9876543210"
                 value={profile.phone || ""}
-                onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                onChange={(e) =>
+                  setProfile({ ...profile, phone: e.target.value.replace(/\D/g, "").slice(0, 10) })
+                }
                 className="w-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 rounded-xl px-3 py-2 text-sm"
               />
             </label>

@@ -29,6 +29,7 @@ import {
   cancelOrder,
   clearCart,
   clearStoredToken,
+  consumePreserveCartOnce,
   getCart,
   getMyFeedback,
   getOrders,
@@ -90,6 +91,32 @@ const WELLNESS_QUICK_PROMPTS = [
   "Feeling dizzy — what should I eat?",
 ];
 
+let genieBootstrapped = false;
+let pendingInitialCartClear: Promise<CartData> | null = null;
+
+function loadInitialCart(): Promise<CartData> {
+  if (typeof window === "undefined") return getCart();
+  if (consumePreserveCartOnce()) {
+    genieBootstrapped = true;
+    return getCart();
+  }
+  if (!genieBootstrapped) {
+    if (!pendingInitialCartClear) {
+      pendingInitialCartClear = clearCart()
+        .then((cleared) => {
+          genieBootstrapped = true;
+          return cleared;
+        })
+        .catch((err) => {
+          pendingInitialCartClear = null;
+          throw err;
+        });
+    }
+    return pendingInitialCartClear;
+  }
+  return getCart();
+}
+
 export default function HomePage() {
   const router = useRouter();
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -145,15 +172,17 @@ export default function HomePage() {
       router.replace("/login");
       return;
     }
+    let cancelled = false;
     (async () => {
       try {
         const [p, c, o, s, fb] = await Promise.all([
           getProfile(),
-          getCart(),
+          loadInitialCart(),
           getOrders(),
           getSuggestions().catch(() => null),
           getMyFeedback().catch(() => null),
         ]);
+        if (cancelled) return;
         setProfile(p);
         setCart(c);
         setPastOrders(o.orders || []);
@@ -168,10 +197,14 @@ export default function HomePage() {
         }
         if (s) setSuggestions(s);
       } catch {
+        if (cancelled) return;
         clearStoredToken();
         router.replace("/login");
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   const handleFeedbackSubmitted = useCallback((orderId: string, fb: FeedbackItem) => {
@@ -201,14 +234,19 @@ export default function HomePage() {
     es.addEventListener("order_update", (ev) => {
       try {
         const updated = JSON.parse((ev as MessageEvent).data) as OrderData;
-        setActiveOrder(updated);
         upsertOrderHistory(updated);
         setMessages((prev) =>
           prev.map((m) =>
             m.order && m.order.order_id === updated.order_id ? { ...m, order: updated } : m
           )
         );
-        if (updated.status === "DELIVERED" || updated.status === "CANCELLED") {
+        if (updated.status === "DELIVERED") {
+          setActiveOrder(null);
+          es.close();
+          return;
+        }
+        setActiveOrder(updated);
+        if (updated.status === "CANCELLED") {
           es.close();
         }
       } catch {
@@ -218,18 +256,6 @@ export default function HomePage() {
     es.onerror = () => es.close();
     return () => es.close();
   }, [activeOrder?.order_id, activeOrder?.status, upsertOrderHistory]);
-
-  // Remove delivered order from the Active Order status panel 5 seconds after delivery
-  useEffect(() => {
-    if (!activeOrder || activeOrder.status !== "DELIVERED") return;
-    const deliveredOrderId = activeOrder.order_id;
-    const timer = setTimeout(() => {
-      setActiveOrder((prev) =>
-        prev && prev.order_id === deliveredOrderId && prev.status === "DELIVERED" ? null : prev
-      );
-    }, 5000);
-    return () => clearTimeout(timer);
-  }, [activeOrder?.order_id, activeOrder?.status]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -372,7 +398,7 @@ export default function HomePage() {
                       ? {
                           ...m,
                           step: "unavailable",
-                          unavailableMessage: d.detail || d.message || "Not available now — try again later.",
+                          unavailableMessage: d.detail || d.message || "Not Available Right Now.",
                         }
                       : m
                   )
@@ -388,7 +414,7 @@ export default function HomePage() {
               } else if (eventName === "order_update") {
                 const ord = data as OrderData;
                 turnHasOrder = true;
-                setActiveOrder(ord);
+                setActiveOrder(ord.status === "DELIVERED" ? null : ord);
                 upsertOrderHistory(ord);
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -522,7 +548,7 @@ export default function HomePage() {
             {
               id: `a_unavail_${Date.now()}`,
               role: "assistant",
-              content: "Not available now — try again later.",
+              content: "Not Available Right Now.",
               step: "unavailable",
               unavailableMessage: msg,
             },
@@ -650,7 +676,7 @@ export default function HomePage() {
     setHandledUnavailableIds((prev) => ({ ...prev, [messageId]: true }));
     setMessages((prev) => [
       ...prev,
-      { id: `u_again_${Date.now()}`, role: "user", content: "Order Again" },
+      { id: `u_again_${Date.now()}`, role: "user", content: "New Order" },
       { id: `a_again_${Date.now()}`, role: "assistant", content: promptMsg },
     ]);
     voice.speak(promptMsg);
@@ -682,7 +708,7 @@ export default function HomePage() {
       setAddedDishIds({});
       setFarAcknowledgedRestIds({});
       setMultiRestaurantConfirmed(false);
-      setActiveOrder(order);
+      setActiveOrder(order.status === "DELIVERED" ? null : order);
       upsertOrderHistory(order);
       const [freshCart, freshOrders] = await Promise.all([
         getCart(),
@@ -1081,7 +1107,7 @@ export default function HomePage() {
 
           <div className="relative z-10 flex-1 overflow-y-auto p-4 space-y-4">
             {messages.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-5">
+              <div className="min-h-full py-2 flex flex-col items-center justify-center text-center px-4 space-y-4">
                 <div className="relative flex items-center justify-center genie-float">
                   <div className="genie-halo-pulse absolute -inset-3 rounded-3xl blur-xl bg-gradient-to-tr from-twiggy-500/45 via-amber-400/40 to-emerald-400/30" />
                   <div className="relative w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg border border-white/60 dark:border-zinc-700/60 bg-gradient-to-br from-twiggy-500 via-twiggy-600 to-amber-500 text-white">
@@ -1097,9 +1123,18 @@ export default function HomePage() {
                       {suggestions.greeting}
                     </p>
                   )}
-                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                    Ask for cravings in English or Hinglish, tap the mic, or ask what&apos;s gentle for your stomach, gut, bloating, or dizziness.
-                  </p>
+                </div>
+
+                <div className="w-full max-w-lg text-left flex items-start gap-3 px-3.5 py-2.5 rounded-2xl bg-gradient-to-r from-twiggy-50/90 via-amber-50/70 to-orange-50/60 dark:from-orange-950/40 dark:via-zinc-900/90 dark:to-amber-950/30 border border-orange-200/70 dark:border-orange-500/25 shadow-sm backdrop-blur-sm">
+                  <div className="w-8 h-8 rounded-xl bg-twiggy-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div className="space-y-0.5 text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+                    <p className="font-semibold text-zinc-900 dark:text-zinc-100">Meet Genie — your AI food assistant</p>
+                    <p>
+                      Tell Genie what you crave in English or Hinglish, tap the mic, or ask what&apos;s gentle for your stomach, gut, bloating, or dizziness. It finds safe dishes, respects your diet &amp; budget, blocks allergens, and always asks before placing an order.
+                    </p>
+                  </div>
                 </div>
 
                 {profile && (
@@ -1223,7 +1258,7 @@ export default function HomePage() {
                       <div className="mt-2 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 rounded-2xl p-3.5 space-y-2.5 shadow-sm">
                         <div className="space-y-0.5">
                           <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                            Not available now — try again later
+                            Not Available Right Now
                           </p>
                           {m.unavailableMessage && (
                             <p className="text-[11px] text-amber-800 dark:text-amber-300">{m.unavailableMessage}</p>
@@ -1236,7 +1271,7 @@ export default function HomePage() {
                             onClick={() => handleOrderAgain(m.id)}
                             className="bg-twiggy-500 hover:bg-twiggy-600 text-white text-xs font-semibold px-3.5 py-2 rounded-xl transition disabled:opacity-50"
                           >
-                            Order Again
+                            New Order
                           </button>
                           <button
                             type="button"

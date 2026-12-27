@@ -4,16 +4,13 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 
-PHONE_ALLOWED_RE = re.compile(r"^\+?[0-9\s\-()]+$")
+PHONE_RE = re.compile(r"^\d{10}$")
 
 
 def validate_phone(value: str) -> str:
     cleaned = value.strip()
-    if not cleaned or not PHONE_ALLOWED_RE.match(cleaned):
-        raise ValueError("Please enter a valid phone number (10–15 digits).")
-    digits = re.sub(r"\D", "", cleaned)
-    if len(digits) < 10 or len(digits) > 15:
-        raise ValueError("Please enter a valid phone number (10–15 digits).")
+    if not cleaned or not PHONE_RE.match(cleaned):
+        raise ValueError("Please enter a valid 10-digit phone number.")
     return cleaned
 
 
