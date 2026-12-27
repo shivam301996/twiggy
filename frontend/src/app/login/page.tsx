@@ -52,6 +52,10 @@ export default function LoginPage() {
     e.preventDefault();
     setError("");
     setInfoMessage("");
+    if (mode === "signup" && password.length < 8) {
+      setError("Password must be at least 8 characters.");
+      return;
+    }
     setLoading(true);
     try {
       const path = mode === "signup" ? "/api/auth/signup" : "/api/auth/login";
@@ -102,8 +106,8 @@ export default function LoginPage() {
   async function handleResetSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-    if (newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
+    if (newPassword.length < 8) {
+      setError("New password must be at least 8 characters.");
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -247,8 +251,8 @@ export default function LoginPage() {
                   <input
                     type="password"
                     required
-                    minLength={6}
-                    placeholder="Password (min 6 chars)"
+                    minLength={mode === "signup" ? 8 : undefined}
+                    placeholder="Password (min 8 chars)"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
@@ -366,8 +370,8 @@ export default function LoginPage() {
                   <input
                     type="password"
                     required
-                    minLength={6}
-                    placeholder="New password (min 6 chars)"
+                    minLength={8}
+                    placeholder="New password (min 8 chars)"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     className="w-full px-3.5 py-2.5 text-sm border border-zinc-200 dark:border-zinc-700 rounded-xl bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
@@ -375,7 +379,7 @@ export default function LoginPage() {
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={8}
                     placeholder="Confirm new password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}

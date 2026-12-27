@@ -32,8 +32,8 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
       setError("Please enter your current password.");
       return;
     }
-    if (newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
+    if (newPassword.length < 8) {
+      setError("New password must be at least 8 characters.");
       return;
     }
     if (newPassword === currentPassword) {
@@ -136,11 +136,11 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
               <input
                 type={showNew ? "text" : "password"}
                 required
-                minLength={6}
+                minLength={8}
                 autoComplete="new-password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="At least 6 characters"
+                placeholder="At least 8 characters"
                 className="w-full px-3.5 py-2.5 pr-10 text-sm rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-twiggy-500/30"
               />
               <button
@@ -162,7 +162,7 @@ export function ChangePasswordModal({ onClose }: { onClose: () => void }) {
               <input
                 type={showConfirm ? "text" : "password"}
                 required
-                minLength={6}
+                minLength={8}
                 autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}

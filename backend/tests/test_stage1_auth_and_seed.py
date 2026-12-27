@@ -37,6 +37,16 @@ def test_seed_catalogue_is_idempotent_and_preserves_ids(seeded_db):
 
 
 def test_signup_login_logout_and_hashed_token_storage(client, seeded_db):
+    short_res = client.post(
+        "/api/auth/signup",
+        json={
+            "email": "short@example.com",
+            "password": "seven77",
+            "name": "Short",
+        },
+    )
+    assert short_res.status_code == 422
+
     signup_res = client.post(
         "/api/auth/signup",
         json={

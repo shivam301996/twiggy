@@ -196,6 +196,13 @@ def test_forgot_and_reset_password_flow(client, seeded_db, monkeypatch):
     ).scalar_one()
     assert prt.token_hash != code
 
+    # Too short rejected (< 8 chars)
+    short_reset = client.post(
+        "/api/auth/reset-password",
+        json={"email": "resetme@example.com", "token": code, "new_password": "seven77"},
+    )
+    assert short_reset.status_code == 422
+
     # Wrong code rejected
     bad = client.post(
         "/api/auth/reset-password",
@@ -294,10 +301,10 @@ def test_change_password_flow(client, seeded_db):
     )
     assert same.status_code == 400
 
-    # Too short rejected
+    # Too short rejected (< 8 chars)
     short = client.post(
         "/api/auth/change-password",
-        json={"current_password": "oldpassword123", "new_password": "123"},
+        json={"current_password": "oldpassword123", "new_password": "seven77"},
         headers=headers_a,
     )
     assert short.status_code == 422
